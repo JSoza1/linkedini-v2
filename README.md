@@ -1,4 +1,4 @@
-# 🤖 Linkedini V2 — Agente Autónomo de Búsqueda y Postulación Laboral
+# 🤖 Linkedini V2 — Agente de LinkedIn
 
 **Linkedini** es un **agente autónomo modular** que busca ofertas en **LinkedIn**, razona semánticamente su compatibilidad contra tu CV y tus reglas de carrera, y ejecuta acciones reales en el navegador para completar formularios de **Solicitud Sencilla (Easy Apply)** — todo orquestado desde un proceso standalone de **NestJS 11**, con memoria persistente en **SQLite nativo (`node:sqlite`)**, control conversacional por **Telegram (Tool Calling)** y despliegue listo para **local o VPS (Docker / Dokploy)**.
 
@@ -268,3 +268,7 @@ El agente **no intenta burlar ni resolver CAPTCHAs automáticamente**; en su lug
 - **Validación defensiva de archivos**: la carga remota rechaza *path traversal*, tamaños mayores a 10 MB, extensiones fuera de lista blanca, PDFs sin cabecera `%PDF-` y JSONs que no cumplan el esquema Zod.
 - **noVNC blindado por defecto**: escucha solo en `127.0.0.1:6080` (acceso vía túnel SSH cifrado), exige contraseña (`VNC_PASSWORD` o generada aleatoriamente en arranque) y permanece completamente apagado cuando `ENABLE_VNC=false`.
 - **Uso responsable**: pensado para uso personal asistido con límites conservadores (`MAX_APPLICATIONS_PER_RUN`, `MAX_APPLICATIONS_PER_DAY` y pausas humanas aleatorias). Cada usuario es responsable de respetar los términos de servicio de las plataformas que utilice.
+
+---
+
+Desarrollado por Jsoza
