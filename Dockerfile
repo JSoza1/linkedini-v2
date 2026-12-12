@@ -26,9 +26,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       websockify \
     && rm -rf /var/lib/apt/lists/*
 
-# Instalar dependencias de Node (incluye devDependencies temporalmente para compilar TypeScript)
+# Instalar dependencias de Node (incluye devDependencies temporalmente para compilar TypeScript aunque NODE_ENV=production)
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --include=dev
 
 # Instalar Chromium y sus librerías nativas oficiales de Playwright
 RUN npx playwright install --with-deps chromium \
