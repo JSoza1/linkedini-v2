@@ -1,0 +1,101 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { CandidateBundle } from '../common/config.service.js';
+import { LlmClient } from './llm.client.js';
+
+export const JobEvaluationSchema = z.object({
+  fit: z.boolean(),
+  score: z.number().int().min(0).max(100),
+  summary: z.string().min(5),
+  pros: z.array(z.string()).default([]),
+  cons: z.array(z.string()).default([]),
+  missingRequirements: z.array(z.string()).default([]),
+});
+
+export type JobEvaluation = z.infer<typeof JobEvaluationSchema>;
+
+export interface JobContext {
+  linkedinJobId: string;
+  title: string;
+  company?: string | null;
+  location?: string | null;
+  description: string;
+  isEasyApply: boolean;
+}
+
+/**
+ * Servicio de evaluación de aptitud laboral mediante IA.
+ * Compara la descripción de la oferta contra el CV y las reglas del candidato
+ * (salarios, modalidad, experiencia y deal-breakers) devolviendo puntaje y veredicto.
+ */
+@Injectable()
+export class JobEvaluatorService {
+  constructor(@Inject(LlmClient) private readonly llm: LlmClient) {}
+
+  /**
+   * Evalúa una oferta contra el CV y perfil del candidato.
+   * Aplica el umbral minAiScore configurado en profile.json sobre el puntaje devuelto.
+   */
+  async evaluate(job: JobContext, candidate: CandidateBundle): Promise<JobEvaluation> {
+    const systemPrompt = [
+      'Eres un reclutador técnico estricto y honesto que evalúa si un candidato es apto para una oferta laboral de LinkedIn.',
+      'Debes comparar el CV y las reglas de decisión del candidato contra la oferta.',
+      'Sé realista: si la oferta exige senioridad muy superior, un stack principal totalmente distinto o un deal-breaker del candidato (ej. inglés fluido obligatorio o modalidad presencial incompatible), marca fit=false.',
+      'Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional) con esta estructura exacta:',
+      '{',
+      '  "fit": boolean,',
+      '  "score": number (entero de 0 a 100),',
+      '  "summary": "Explicación concisa en español de 1 a 2 oraciones",',
+      '  "pros": ["puntos a favor"],',
+      '  "cons": ["puntos en contra"],',
+      '  "missingRequirements": ["requisitos obligatorios que le faltan al candidato"]',
+      '}',
+    ].join('\n');
+
+    const userPrompt = [
+      '=== CV DEL CANDIDATO ===',
+      candidate.cvText,
+      '',
+      '=== PERFIL Y REGLAS DEL CANDIDATO ===',
+      JSON.stringify(
+        {
+          yearsOfExperienceTotal: candidate.profile.yearsOfExperienceTotal,
+          experienceByTech: candidate.profile.experienceByTech,
+          englishLevel: candidate.profile.englishLevel,
+          preferredWorkModes: candidate.profile.preferredWorkModes,
+          workModeRules: candidate.profile.workModeRules,
+          salaryExpectations: candidate.profile.salaryExpectations,
+          city: candidate.profile.city,
+          country: candidate.profile.country,
+          willingToRelocate: candidate.profile.willingToRelocate,
+          decisionRules: candidate.profile.decisionRules,
+        },
+        null,
+        2,
+      ),
+      '',
+      '=== OFERTA LABORAL ===',
+      `Título: ${job.title}`,
+      `Empresa: ${job.company ?? 'Desconocida'}`,
+      `Ubicación: ${job.location ?? 'No especificada'}`,
+      `Solicitud sencilla: ${job.isEasyApply ? 'Sí' : 'No'}`,
+      'Descripción:',
+      job.description.slice(0, 8000),
+    ].join('\n');
+
+    const result = await this.llm.completeJson(
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      JobEvaluationSchema,
+    );
+
+    // Doble seguro: además de la opinión del modelo, exigir superar el puntaje mínimo configurado
+    const minScore = candidate.profile.decisionRules.minAiScore;
+    return {
+      ...result,
+      fit: result.fit && result.score >= minScore,
+    };
+  }
+}

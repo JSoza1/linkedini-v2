@@ -1,0 +1,12 @@
+{
+  "searches": [
+    {
+      "id": "dev-arg-easy-apply",
+      "name": "Desarrollador Argentina (Solicitud sencilla, últimas 24h)",
+      "url": "https://www.linkedin.com/jobs/search/?f_AL=true&f_TPR=r86400&keywords=desarrollador&location=Argentina",
+      "enabled": true,
+      "maxPages": 5,
+      "onlyEasyApply": true
+    }
+  ]
+}

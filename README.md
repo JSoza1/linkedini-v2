@@ -1,0 +1,270 @@
+# 🤖 Linkedini V2 — Agente Autónomo de Búsqueda y Postulación Laboral
+
+**Linkedini** es un **agente autónomo modular** que busca ofertas en **LinkedIn**, razona semánticamente su compatibilidad contra tu CV y tus reglas de carrera, y ejecuta acciones reales en el navegador para completar formularios de **Solicitud Sencilla (Easy Apply)** — todo orquestado desde un proceso standalone de **NestJS 11**, con memoria persistente en **SQLite nativo (`node:sqlite`)**, control conversacional por **Telegram (Tool Calling)** y despliegue listo para **local o VPS (Docker / Dokploy)**.
+
+> Pensado para cualquier profesional que quiera automatizar su búsqueda laboral con **arquitectura limpia**, **bajo consumo de tokens**, **seguridad por diseño** y **control total** desde consola o Telegram.
+
+---
+
+## ✨ Qué hace el agente
+
+- **🧠 Razonamiento semántico contra tu perfil**: evalúa cada oferta contra tu CV (`private/cv.md`) y tus reglas estructuradas (`private/profile.json`: experiencia por tecnología, expectativas salariales multi-moneda `ARS`/`USD`/`EUR`, modalidad, zonas permitidas y *deal-breakers*), emitiendo puntaje (`0–100`) y justificación.
+- **⚡ Pipeline en cascada (0 tokens desperdiciados)**:
+  1. **Memoria en SQLite**: omite ofertas ya evaluadas con la misma política (`policyHash`), descartadas o ya postuladas.
+  2. **Filtro rápido de título**: aplica palabras positivas y negativas con límites Unicode exactos (soporta `.net`, `c#`, `c++`, `ux/ui` sin falsos positivos como `java` vs `javascript`).
+  3. **Filtro local de ubicación y modalidad**: descarta antes de abrir la tarjeta puestos presenciales o híbridos fuera de las zonas permitidas.
+  4. **Filtro rápido de idioma**: descarta descripciones en idiomas excluidos antes de consultar al LLM.
+  5. **Evaluación con IA**: solo se ejecuta sobre ofertas nuevas que superaron todos los filtros locales.
+- **🤖 Acciones en formularios dinámicos (Easy Apply)**:
+  - Inspecciona paso a paso cada pantalla del modal (`text`, `number`, `tel`, `email`, `textarea`, `select`, `radio`, `checkbox`, `typeahead`, `file`) con desplazamiento vertical automático.
+  - Confirma autocompletables (`typeahead` como ciudad/ubicación), detecta opciones reales en grupos `radio`, maneja checkboxes estilizados y devuelve cifras limpias en preguntas salariales/numéricas.
+  - Combina razonamiento IA + caché de respuestas en SQLite + validación estricta con **Zod 4**: deja en blanco campos opcionales sin dato y pide intervención humana por consola o Telegram detallando campos y opciones cuando falta un dato obligatorio.
+- **🛡️ Modos progresivos y blindaje anti-bloqueo**:
+  - `dry-run`: evalúa ofertas con IA sin abrir formularios.
+  - `fill-and-pause`: completa los formularios con IA y pausa antes de enviar para revisión manual.
+  - `auto-submit`: postula automáticamente cuando la confianza es alta, respetando límites por búsqueda y por día.
+  - **Guardrails en vivo**: validación de sesión vía cookie `li_at`, pausa interactiva ante login/CAPTCHA (reanudable desde Telegram con `listo`), detección de bloqueos silenciosos y freno ante 3 páginas vacías seguidas.
+- **💬 Agente conversacional en Telegram (Tool Calling)**:
+  - Control remoto en lenguaje natural incluso durante una búsqueda: agregar/quitar/listar keywords (aplican al pasar de página), programar horarios fijos o intervalos, activar/desactivar búsquedas, consultar estado en vivo, postular a una URL puntual y frenar/disparar con `detener` o `iniciar`.
+  - **Carga remota y segura de `private/`**: si desplegás en un VPS sin archivos privados, el agente queda en espera y podés enviarle `cv.md`, `profile.json`, `searches.json`, `keywords.json` y tu `.pdf` como adjuntos en tu chat autorizado (validados con lista blanca, firma mágica PDF y Zod antes de guardarse).
+
+---
+
+## 🛠️ Stack tecnológico
+
+| Capa | Tecnología | Rol |
+| --- | --- | --- |
+| **Runtime & Lenguaje** | Node.js 24+ (ESM) + TypeScript 5.9 (strict) | Ejecución moderna con tipado estricto y cero dependencias nativas extra. |
+| **Framework** | NestJS 11 (`createApplicationContext`) | Inyección de dependencias, modularidad y apagado limpio sin servidor HTTP innecesario. |
+| **Automatización Web** | Playwright + Chromium | Perfil persistente aislado y red nativa de Chromium. |
+| **Persistencia** | SQLite nativo (`node:sqlite`, modo WAL) | Historial de ofertas, postulaciones, caché de respuestas, programación y eventos en un solo archivo local. |
+| **Validación** | Zod 4 | Contratos estrictos para `.env`, archivos privados, tool calls y respuestas JSON de IA. |
+| **IA (LLM)** | API OpenAI-compatible | Funciona con cualquier proveedor (NVIDIA NIM / Nemotron, Ollama, LM Studio, OpenAI, Gemini, OpenRouter, Groq, etc.), limpiando bloques `<think>` y markdown. |
+| **Mensajería** | Telegram Bot API (nativo `fetch`) | Alertas en vivo, agente conversacional y recepción segura de archivos privados (solo polling saliente, sin webhooks ni puertos). |
+| **Contenedores & Visor** | Docker + Docker Compose + `tini` + `Xvfb`/`x11vnc`/`noVNC` | Despliegue reproducible en VPS / Dokploy con visor noVNC bajo demanda (`ENABLE_VNC=true/false`). |
+| **Calidad** | ESLint 10 + `node:test` + `tsx` | Typecheck, lint y suite de pruebas unitarias y de integración. |
+
+---
+
+## 📋 Requisitos previos
+
+- **Para ejecución local:** Node.js `>= 24.0.0` (requerido para `node:sqlite`).
+- **Para VPS:** Docker / Docker Compose o **Dokploy**.
+- **Proveedor de IA:** API key de un proveedor OpenAI-compatible (ej. [NVIDIA Build / NIM](https://build.nvidia.com/), OpenAI, Gemini, OpenRouter, Groq) **o** un servidor local (**Ollama** / **LM Studio**).
+- **Telegram** *(opcional en local, recomendado en VPS)*: un bot creado con `@BotFather` y tu `Chat ID` (`@userinfobot`).
+
+---
+
+## 💻 Instalación y uso en Local
+
+### 1. Instalar dependencias y navegador
+```bash
+npm install
+npm run browser:install
+```
+
+### 2. Configurar variables de entorno (`.env`)
+Copiá la plantilla y completá tu proveedor de IA, límites y (opcionalmente) Telegram:
+```bash
+cp .env.example .env
+```
+
+Ejemplos de `LLM_BASE_URL`:
+- **NVIDIA NIM**: `https://integrate.api.nvidia.com/v1`
+- **Ollama (local)**: `http://localhost:11434/v1`
+- **LM Studio (local)**: `http://127.0.0.1:1234/v1`
+- **OpenAI**: `https://api.openai.com/v1`
+
+> **Tip para modelos de razonamiento (*thinking*):** dejá `LLM_USE_JSON_MODE=false` y `LLM_MAX_TOKENS=8192` para que el razonamiento interno no trunque la salida JSON.
+
+### 3. Crear los archivos privados (`private/`) a partir de `config/`
+La carpeta `private/` está excluida en `.gitignore` y `.dockerignore` para proteger tus datos personales. La carpeta **`config/`** contiene todas las plantillas listas para copiar y adaptar:
+
+| Plantilla en `config/` | Archivo destino en `private/` | Propósito |
+| --- | --- | --- |
+| `config/cv.example.md` | `private/cv.md` | Tu CV en texto/markdown que lee la IA para evaluar aptitud y responder formularios. |
+| `config/profile.example.json` | `private/profile.json` | Perfil estructurado (contacto, años por tecnología, salarios multi-moneda, disponibilidad, zonas permitidas y reglas). |
+| `config/searches.example.json` | `private/searches.json` | URLs de búsqueda de LinkedIn Empleos con tus filtros nativos. |
+| `config/keywords.example.json` | `private/keywords.json` | Listas editables de palabras positivas, negativas y filtro de idioma. |
+| *(opcional)* | `private/<tu-cv>.pdf` | Tu CV en PDF para adjuntar en formularios (referenciado en `cvPdfPath` dentro de `profile.json`). |
+
+### 4. Validar entorno, guardar sesión y arrancar
+```bash
+# Valida .env y todos los archivos en private/
+npm run cli -- check-config
+
+# Prueba conectividad y salida JSON del modelo de IA configurado
+npm run cli -- test-llm
+
+# (Opcional) Envía un mensaje de prueba a tu Telegram
+npm run cli -- test-telegram
+
+# Abre Chromium visible una sola vez para iniciar sesión en LinkedIn
+npm run cli -- login
+
+# Arranca el agente continuo (auto-submit + Telegram)
+npm run start           # en segundo plano (headless)
+npm run start:visible   # con ventana de Chrome visible
+```
+
+---
+
+## ☁️ Despliegue en VPS con Dokploy (Docker Compose)
+
+El proyecto incluye `Dockerfile`, `docker/entrypoint.sh`, `.dockerignore` y `docker-compose.yml` listos para correr en un **único contenedor** que integra el agente, SQLite persistente, perfil persistente de Chromium y un **visor noVNC opcional por variable de entorno**.
+
+### 1. Crear el servicio en Dokploy
+1. En Dokploy, creá un servicio de tipo **Compose** conectado a tu repositorio de GitHub (Dokploy detectará `docker-compose.yml` y construirá con `Dockerfile`).
+2. En la pestaña **Environment** cargá las variables basadas en `.env.example`:
+   - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` *(necesarios para subir archivos y controlar el agente remotamente)*
+   - Para el **primer arranque (login inicial y verificación visual)**:
+     ```env
+     APPLY_MODE=auto-submit
+     HEADLESS=false
+     ENABLE_VNC=true
+     VNC_PASSWORD=elegi-una-clave-fuerte
+     ```
+3. Desplegá (**Deploy**). Dokploy creará automáticamente dos volúmenes persistentes (`linkedini_data` para SQLite + sesión de Chromium, y `linkedini_private` para tus archivos privados), por lo que **tus datos sobreviven a cada rebuild y `git push`**.
+
+### 2. Enviar los archivos de `private/` por Telegram (sin SSH ni SFTP)
+Al detectar que `private/` está vacío en el VPS, el agente **no se detiene con error**: queda en modo espera y te envía un mensaje por Telegram indicando qué archivos faltan.
+1. Enviá como archivos adjuntos en tu chat autorizado: `cv.md`, `profile.json`, `searches.json`, `keywords.json` (y opcionalmente tu `.pdf`).
+2. Cada archivo se valida con lista blanca + esquema **Zod** (y firma `%PDF-` para PDFs) antes de guardarse en el volumen persistente.
+3. Apenas recibe todos los obligatorios, el agente arranca automáticamente. En el futuro podés reenviar cualquier archivo para actualizarlo en caliente.
+
+### 3. Login inicial y verificación visual vía túnel SSH seguro (noVNC)
+Por seguridad, `docker-compose.yml` enlaza el puerto `6080` **únicamente a `127.0.0.1`** dentro del VPS (**0 puertos expuestos a Internet**).
+
+1. Desde tu PC abrí un túnel SSH cifrado hacia tu VPS:
+   ```bash
+   ssh -L 6080:127.0.0.1:6080 usuario@tu-vps
+   ```
+2. Abrí en tu navegador local `http://localhost:6080/vnc.html` e ingresá tu `VNC_PASSWORD`.
+3. El agente abrirá LinkedIn en Chrome y te avisará por Telegram. Iniciá sesión (resolviendo 2FA/CAPTCHA si LinkedIn lo solicita por ser una IP nueva) y respondé **`listo`** en Telegram.
+4. La sesión quedará guardada en el volumen `linkedini_data` y podrás ver al agente trabajar en vivo en noVNC.
+
+### 4. Pasar a modo 24/7 con ahorro de RAM
+Cuando confirmes que quedó logueado y funcionando correctamente:
+1. En Dokploy → **Environment** cambiá:
+   ```env
+   ENABLE_VNC=false
+   HEADLESS=true
+   ```
+2. Reiniciá el servicio. Con `ENABLE_VNC=false` no se inicia ningún proceso gráfico (`0 MB` de RAM extra) y Chromium se cierra automáticamente entre ciclos (en reposo el contenedor consume ~80–120 MB de RAM).
+
+> **Convivencia Local vs VPS:** si querés hacer pruebas en tu PC local usando el **mismo** bot de Telegram y la misma cuenta de LinkedIn, presioná **Stop** en Dokploy primero para evitar conflictos de polling (`409 Conflict`) o sesiones simultáneas desde dos IPs distintas. Cuando termines, hacé `git push` y volvé a iniciar el servicio en Dokploy.
+
+---
+
+## 🎮 Comandos CLI (uso local)
+
+| Comando | Descripción |
+| --- | --- |
+| `npm run cli -- check-config` | Valida `.env`, CV, perfil, búsquedas y keywords. |
+| `npm run cli -- test-llm` | Envía una prueba controlada al proveedor LLM y valida la salida JSON. |
+| `npm run cli -- test-telegram` | Envía un mensaje de prueba al chat de Telegram configurado en `.env`. |
+| `npm run cli -- login` | Abre Chromium visible con perfil persistente para iniciar sesión o copiar URLs de búsqueda. |
+| `npm run cli -- run` | Ejecuta una búsqueda usando el `APPLY_MODE` configurado en `.env`. |
+| `npm run cli -- run --mode=dry-run` | Solo busca, filtra y evalúa ofertas con IA sin abrir formularios. |
+| `npm run cli -- run --mode=fill-and-pause` | Completa Solicitud Sencilla con IA y pausa antes de enviar para confirmación manual. |
+| `npm run cli -- run --mode=auto-submit` | Postula automáticamente cuando la confianza es alta (pausa si `needsHuman=true`). |
+| `npm run cli -- apply-url <url> [--mode=...]` | Abre una oferta puntual de LinkedIn ignorando filtros y ejecuta Solicitud Sencilla con IA (por defecto `fill-and-pause`). |
+| `npm run cli -- daemon [--mode=...] [--headless\|--visible]` | Corre ciclos automáticos según la programación activa (cerrando Chromium entre ciclos) escuchando Telegram en tiempo real. |
+| `npm run start` | Compila y arranca el agente completo en segundo plano (`--headless` + `--mode=auto-submit` + Telegram). |
+| `npm run start:visible` | Igual que `npm run start`, pero con la ventana de Chromium visible (`--visible`). |
+| `npm run cli -- stats` | Muestra métricas de ofertas por estado, postulaciones del día, búsquedas y últimos errores. |
+| `npm run check` | Ejecuta `typecheck`, `lint`, `test` y `build`. |
+
+---
+
+## 💬 Agente conversacional en Telegram (Tool Calling)
+
+Cuando corre en modo `daemon` con Telegram habilitado, podés hablarle en lenguaje natural incluso mientras está buscando:
+
+- **Control inmediato**: escribí `iniciar` para lanzar una búsqueda fuera de horario, o `detener` / `parar` para frenar la búsqueda actual dejando el agente en espera.
+- **Filtros en vivo** *(aplican al pasar de página en la misma búsqueda)*:
+  - *"Agregá nestjs a las buenas y sacá php de las malas"*
+  - *"Mostrame las palabras negativas"*
+- **Programación de horarios**:
+  - *"Programá la búsqueda para las 09:00 y las 18:00"*
+  - *"Cambiá el intervalo a cada 4 horas"*
+  - *"A qué hora estás programado?"*
+- **Postulación directa por enlace**: *"postulate a este enlace https://www.linkedin.com/jobs/view/..."*
+- **Carga o actualización de `private/`**: adjuntá `cv.md`, `profile.json`, `searches.json`, `keywords.json` o tu `.pdf`.
+- **Estado y estadísticas**: *"¿Estás buscando ahora?"*, *"Qué búsquedas tenés programadas?"*, *"Cómo venimos hoy?"*.
+
+---
+
+## 📂 Estructura del proyecto
+
+```text
+linkedini-v2/
+├── config/                     # Plantillas de ejemplo para crear private/ (versionadas en Git)
+│   ├── cv.example.md
+│   ├── keywords.example.json
+│   ├── profile.example.json
+│   └── searches.example.json
+├── docker/                     # Scripts de arranque para contenedor
+│   └── entrypoint.sh           # Switch ENABLE_VNC (Xvfb + x11vnc + noVNC) + arranque del daemon
+├── private/                    # Datos personales del candidato (gitignored / volumen en VPS)
+├── .data/                      # Base SQLite + perfil persistente de Chromium (gitignored / volumen en VPS)
+├── Dockerfile                  # Imagen Node 24 + Playwright Chromium + noVNC bajo demanda
+├── docker-compose.yml          # Orquestación para VPS / Dokploy (shm_size, volúmenes y puerto 127.0.0.1)
+├── .dockerignore               # Excluye secretos, private/ y .data/ del contexto Docker
+├── src/
+│   ├── main.ts                 # Entrypoint CLI, modo daemon y espera bootstrap por Telegram
+│   ├── app.module.ts           # Módulo raíz de NestJS
+│   ├── common/                 # Configuración Zod, validación de archivos privados, errores sanitizados y logger
+│   ├── storage/                # Conexión node:sqlite (WAL) y repositorio de datos
+│   ├── filter/                 # Filtrado local rápido (título, ubicación/modalidad, idioma)
+│   ├── ai/                     # Cliente LLM OpenAI-compatible, evaluador de CV y razonador de formularios
+│   ├── browser/                # Gestión de Chromium persistente y pausas humanas
+│   ├── linkedin/               # Selectores, scraper, inspector y rellenador de Easy Apply
+│   ├── telegram/               # Cliente Telegram, agente con Tool Calling, descarga de adjuntos y agenda
+│   └── orchestrator/           # Orquestación del pipeline completo, límites y guardrails
+└── test/                       # Suite de pruebas con node:test + tsx
+```
+
+---
+
+## 🧪 Testing
+
+La suite se ejecuta con `npm test` (o `npm run check` junto con typecheck, lint y build) usando el runner nativo `node:test` + `tsx`:
+
+| Archivo | Tipo | Qué verifica |
+| --- | --- | --- |
+| `test/rules-filter.test.ts` | **Unitario** | Extracción de IDs de LinkedIn, filtrado de títulos, idioma y ubicación/modalidad sin red ni DB. |
+| `test/private-files.test.ts` | **Unitario + Integración (FS temporal + Mocks HTTP)** | Lista blanca de `private/`, bloqueo de *path traversal*, firma mágica PDF, validación Zod, sanitizado de tokens de Telegram y carga segura solo desde el chat autorizado. |
+| `test/storage.test.ts` | **Integración (SQLite `:memory:`)** | Migraciones, seed de keywords, protección de revisiones humanas, caché de respuestas y conteo diario. |
+| `test/ai-reasoning.test.ts` | **Unitario + Integración (Mocks HTTP + SQLite `:memory:`)** | Limpieza de bloques `<think>`/markdown, umbral `minAiScore` y razonamiento de formularios con `needsHuman`. |
+| `test/telegram.test.ts` | **Integración (Mocks HTTP + FS temporal + SQLite `:memory:`)** | Seguridad por `chat_id`, Tool Calling del agente, actualización de `keywords.json`, horarios, postulación directa por URL y comandos `iniciar` / `detener`. |
+| `test/bootstrap.test.ts` | **Integración / Smoke (NestJS DI)** | Verifica que `AppModule` resuelve todo el grafo de inyección de dependencias sin errores. |
+
+> **Nota sobre E2E:** no se ejecutan tests E2E automáticos contra LinkedIn en vivo dentro de `npm test` para evitar tráfico automatizado innecesario sobre la cuenta. La validación en vivo se realiza de forma controlada con `npm run cli -- run --mode=dry-run` y `fill-and-pause`.
+
+---
+
+## 🛡️ Manejo de CAPTCHAs, sesiones y guardrails anti-bloqueo
+
+El agente **no intenta burlar ni resolver CAPTCHAs automáticamente**; en su lugar, combina **protección preventiva** para reducir la probabilidad de bloqueos con **detección activa y pausa segura** para que el usuario resuelva cualquier verificación sin romper el flujo:
+
+- **Detección en tiempo real**: al iniciar y al avanzar por las búsquedas, verifica la cookie de sesión oficial (`li_at`), URLs de desafío (`/checkpoint/`, `/authwall`, `/challenge`) y avisos de límite diario o actividad inusual en LinkedIn.
+- **Cómo actúa si aparece un CAPTCHA o vence la sesión**:
+  - **En modo visible (local con `HEADLESS=false` o VPS con `ENABLE_VNC=true` + `HEADLESS=false`)**: pausa la búsqueda sin cerrar Chromium, envía una alerta por Telegram y espera a que resuelvas el desafío manualmente en Chrome o noVNC. Al responder **`listo`** en Telegram (o presionar `[ENTER]` en consola), revalida la sesión y **reanuda exactamente donde quedó**.
+  - **En modo `headless` (24/7 sin ventana)**: detiene la búsqueda actual de forma limpia sin reintentar en bucle (evitando agravar el bloqueo), registra el evento en SQLite (`LINKEDIN_CHALLENGE` / `LINKEDIN_AUTH_REQUIRED`) y te notifica por Telegram para que actives `ENABLE_VNC=true` + `HEADLESS=false` si necesitás intervenir.
+- **Guardrails preventivos**:
+  - **Perfil real persistente de Chromium**: conserva cookies y red nativa del navegador sin alterar TLS ni inyectar cabeceras artificiales.
+  - **Ritmo humano y topes estrictos**: aplica pausas aleatorias entre interacciones (`MIN_ACTION_DELAY_MS` / `MAX_ACTION_DELAY_MS`) y límites configurables por búsqueda y por día (`MAX_APPLICATIONS_PER_RUN`, `MAX_APPLICATIONS_PER_DAY`).
+  - **Circuit breaker (freno automático)**: detiene la exploración ante 3 páginas vacías consecutivas o al detectar un límite diario de postulaciones en LinkedIn, y marca el cierre manual de la ventana como cancelación limpia en SQLite.
+
+---
+
+## 🔒 Seguridad, privacidad y uso responsable
+
+- **Aislamiento de secretos**: `.env`, `private/` y `.data/` están excluidos tanto en `.gitignore` como en `.dockerignore`.
+- **Sanitización de logs y errores**: `sanitizeMessage` enmascara automáticamente API keys (`nvapi-*`, `sk-*`), tokens `Bearer` y tokens de Telegram Bot API (`bot<id>:<token>`) antes de imprimir o guardar en SQLite.
+- **Control de acceso en Telegram**: el agente responde e ingesta archivos adjuntos **únicamente** desde el `TELEGRAM_CHAT_ID` autorizado, ignorando cualquier otro chat.
+- **Validación defensiva de archivos**: la carga remota rechaza *path traversal*, tamaños mayores a 10 MB, extensiones fuera de lista blanca, PDFs sin cabecera `%PDF-` y JSONs que no cumplan el esquema Zod.
+- **noVNC blindado por defecto**: escucha solo en `127.0.0.1:6080` (acceso vía túnel SSH cifrado), exige contraseña (`VNC_PASSWORD` o generada aleatoriamente en arranque) y permanece completamente apagado cuando `ENABLE_VNC=false`.
+- **Uso responsable**: pensado para uso personal asistido con límites conservadores (`MAX_APPLICATIONS_PER_RUN`, `MAX_APPLICATIONS_PER_DAY` y pausas humanas aleatorias). Cada usuario es responsable de respetar los términos de servicio de las plataformas que utilice.
