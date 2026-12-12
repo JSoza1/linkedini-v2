@@ -13,7 +13,6 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    init: true
     # Obligatorio para evitar crashes de Chromium por límite de /dev/shm (64MB default)
     shm_size: "1gb"
     environment:

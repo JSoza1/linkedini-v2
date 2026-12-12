@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnApplicationShutdown } from '@nestjs/common';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { BrowserContext, chromium, Page } from 'playwright';
 import { ConfigService } from '../common/config.service.js';
 import { ConsoleLoggerService } from '../common/logger.js';
@@ -30,6 +31,15 @@ export class BrowserService implements OnApplicationShutdown {
 
     const profileDir = this.config.browserProfileDir;
     mkdirSync(profileDir, { recursive: true });
+
+    // Limpiar locks huérfanos de Chromium (crítico en Docker/Dokploy tras Stop o Redeploy con cambio de hostname)
+    for (const lockFile of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+      try {
+        rmSync(resolve(profileDir, lockFile), { force: true });
+      } catch {
+        // Ignorar si no existe o ya fue liberado
+      }
+    }
 
     const headless = options.forceVisible ? false : this.config.env.HEADLESS;
     this.logger.info(
