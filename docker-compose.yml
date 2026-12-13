@@ -13,9 +13,12 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    # Obligatorio para evitar crashes de Chromium por límite de /dev/shm (64MB default)
-    shm_size: "1gb"
+    # Evita crashes de Chromium por /dev/shm (64MB default) y acota el techo de RAM del contenedor
+    shm_size: "512m"
+    mem_limit: "1200m"
     environment:
+      # Limita el heap de Node.js para dejar margen a Chromium en VPS con RAM ajustada
+      NODE_OPTIONS: "--max-old-space-size=384"
       # Proveedor de IA (OpenAI-compatible)
       LLM_BASE_URL: ${LLM_BASE_URL:-https://integrate.api.nvidia.com/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}

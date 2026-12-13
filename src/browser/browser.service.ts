@@ -50,7 +50,18 @@ export class BrowserService implements OnApplicationShutdown {
     this.context = await chromium.launchPersistentContext(profileDir, {
       headless,
       viewport: null,
-      args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
+      args: [
+        '--start-maximized',
+        '--disable-blink-features=AutomationControlled',
+        '--disable-gpu',
+        '--disable-extensions',
+        '--disable-background-networking',
+        '--disable-default-apps',
+        '--disable-sync',
+        '--metrics-recording-only',
+        '--no-first-run',
+        '--renderer-process-limit=2',
+      ],
     });
 
     // Shim preventivo: tsx (esbuild keepNames) inyecta __name() al serializar funciones en page.evaluate()

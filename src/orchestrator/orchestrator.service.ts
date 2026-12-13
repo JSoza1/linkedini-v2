@@ -74,7 +74,7 @@ export class OrchestratorService {
     await this.telegram.pollOnce();
 
     try {
-      const page = await this.browser.open();
+      let page = await this.browser.open();
       await this.scraper.ensureSession(page);
       await this.ensureAuthenticatedOrPause(page, 'Inicio de sesión');
       this.logger.success('Run', 'Sesión de LinkedIn confirmada.');
@@ -82,10 +82,19 @@ export class OrchestratorService {
       let consecutiveEmptyPages = 0;
       let dailyLimitReachedOnLinkedIn = false;
 
-      for (const search of searches) {
-        if (dailyLimitReachedOnLinkedIn || this.telegram.isStopRequested()) {
+      for (let searchIndex = 0; searchIndex < searches.length; searchIndex++) {
+        const search = searches[searchIndex];
+        if (!search || dailyLimitReachedOnLinkedIn || this.telegram.isStopRequested()) {
           break;
         }
+
+        // Reciclar Chromium cada 2 búsquedas para liberar memoria acumulada por la SPA de LinkedIn
+        if (searchIndex > 0 && searchIndex % 2 === 0) {
+          this.logger.info('Browser', '♻️  Reciclando Chromium para liberar memoria RAM...');
+          await this.browser.close();
+          page = await this.browser.open();
+        }
+
         this.telegram.setCurrentSearchName(search.name);
         this.logger.info('Search', `🔍 === ${search.name} (máx ${search.maxPages} págs) ===`);
         await this.scraper.openSearchUrl(page, search.url);
