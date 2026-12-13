@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
     # Evita crashes de Chromium por /dev/shm (64MB default) y acota el techo de RAM del contenedor
     shm_size: "512m"
-    mem_limit: "1200m"
+    mem_limit: "1536m"
     environment:
       # Limita el heap de Node.js para dejar margen a Chromium en VPS con RAM ajustada
       NODE_OPTIONS: "--max-old-space-size=384"

@@ -88,8 +88,8 @@ export class OrchestratorService {
           break;
         }
 
-        // Reciclar Chromium cada 2 búsquedas para liberar memoria acumulada por la SPA de LinkedIn
-        if (searchIndex > 0 && searchIndex % 2 === 0) {
+        // Reciclar Chromium al cambiar de búsqueda para liberar toda la memoria acumulada por la SPA de LinkedIn
+        if (searchIndex > 0) {
           this.logger.info('Browser', '♻️  Reciclando Chromium para liberar memoria RAM...');
           await this.browser.close();
           page = await this.browser.open();
