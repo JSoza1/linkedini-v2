@@ -90,7 +90,7 @@ export class JobEvaluatorService {
         { role: 'user', content: userPrompt },
       ],
       JobEvaluationSchema,
-      { maxTokens: 2500 },
+      { maxTokens: 4500 },
     );
 
     // Doble seguro: además de la opinión del modelo, exigir superar el puntaje mínimo configurado
