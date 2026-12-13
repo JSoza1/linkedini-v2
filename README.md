@@ -8,7 +8,7 @@
 
 ## ✨ Qué hace el agente
 
-- **🧠 Razonamiento semántico contra tu perfil**: evalúa cada oferta contra tu CV (`private/cv.md`) y tus reglas estructuradas (`private/profile.json`: experiencia por tecnología, expectativas salariales multi-moneda `ARS`/`USD`/`EUR`, modalidad, zonas permitidas y *deal-breakers*), emitiendo puntaje (`0–100`) y justificación.
+- **🧠 Razonamiento semántico contra el perfil del candidato**: evalúa cada oferta contra el CV (`private/cv.md`) y las reglas estructuradas (`private/profile.json`: experiencia por tecnología, expectativas salariales multi-moneda `ARS`/`USD`/`EUR`, modalidad, zonas permitidas y *deal-breakers*), emitiendo puntaje (`0–100`) y justificación. Soporta jornadas **full-time, medio tiempo (part-time) y freelance/por horas** con escalado salarial proporcional automático.
 - **⚡ Pipeline en cascada (0 tokens desperdiciados)**:
   1. **Memoria en SQLite**: omite ofertas ya evaluadas con la misma política (`policyHash`), descartadas o ya postuladas.
   2. **Filtro rápido de título**: aplica palabras positivas y negativas con límites Unicode exactos (soporta `.net`, `c#`, `c++`, `ux/ui` sin falsos positivos como `java` vs `javascript`).
@@ -17,13 +17,13 @@
   5. **Evaluación con IA**: solo se ejecuta sobre ofertas nuevas que superaron todos los filtros locales.
 - **🤖 Acciones en formularios dinámicos (Easy Apply)**:
   - Inspecciona paso a paso cada pantalla del modal (`text`, `number`, `tel`, `email`, `textarea`, `select`, `radio`, `checkbox`, `typeahead`, `file`) con desplazamiento vertical automático.
-  - Confirma autocompletables (`typeahead` como ciudad/ubicación), detecta opciones reales en grupos `radio`, maneja checkboxes estilizados y devuelve cifras limpias en preguntas salariales/numéricas.
+  - Confirma autocompletables (`typeahead` como ciudad/ubicación), detecta opciones reales en grupos `radio`, maneja checkboxes estilizados y devuelve cifras limpias en preguntas salariales/numéricas (ajustándose inteligentemente al rango publicado en la oferta y a jornadas part-time para evitar descartes automáticos).
   - Combina razonamiento IA + caché de respuestas en SQLite + validación estricta con **Zod 4**: deja en blanco campos opcionales sin dato y pide intervención humana por consola o Telegram detallando campos y opciones cuando falta un dato obligatorio.
 - **🛡️ Modos progresivos y blindaje anti-bloqueo**:
   - `dry-run`: evalúa ofertas con IA sin abrir formularios.
   - `fill-and-pause`: completa los formularios con IA y pausa antes de enviar para revisión manual.
   - `auto-submit`: postula automáticamente cuando la confianza es alta, respetando límites por búsqueda y por día.
-  - **Guardrails en vivo**: validación de sesión vía cookie `li_at`, pausa interactiva ante login/CAPTCHA (reanudable desde Telegram con `listo`), detección de bloqueos silenciosos y freno ante 3 páginas vacías seguidas.
+  - **Guardrails y gestión de memoria en vivo**: validación de sesión vía cookie `li_at`, pausa interactiva ante login/CAPTCHA (reanudable desde Telegram con `listo`), detección de bloqueos silenciosos, freno ante 3 páginas vacías seguidas y reciclaje automático de Chromium entre búsquedas para controlar el consumo de RAM en VPS.
 - **💬 Agente conversacional en Telegram (Tool Calling)**:
   - Control remoto en lenguaje natural incluso durante una búsqueda: agregar/quitar/listar keywords (aplican al pasar de página), programar horarios fijos o intervalos, activar/desactivar búsquedas, consultar estado en vivo, postular a una URL puntual y frenar/disparar con `detener` o `iniciar`.
   - **Carga remota y segura de `private/`**: si desplegás en un VPS sin archivos privados, el agente queda en espera y podés enviarle `cv.md`, `profile.json`, `searches.json`, `keywords.json` y tu `.pdf` como adjuntos en tu chat autorizado (validados con lista blanca, firma mágica PDF y Zod antes de guardarse).
@@ -118,7 +118,8 @@ El proyecto incluye `Dockerfile`, `docker/entrypoint.sh`, `.dockerignore` y `doc
 2. En la pestaña **Environment** cargá las variables basadas en `.env.example`:
    - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` *(necesarios para subir archivos y controlar el agente remotamente)*
-   - `TZ` *(tu zona horaria IANA, ej. `America/Argentina/Buenos_Aires`, `Europe/Madrid`, `America/Bogota`, para que los horarios fijos y los logs coincidan con tu hora local)*
+   - `TZ` *(zona horaria IANA, ej. `America/Argentina/Buenos_Aires`, `Europe/Madrid`, `America/Bogota`, para que los horarios fijos y los logs coincidan con la hora local)*
+   - `CONTAINER_MEM_LIMIT` / `CONTAINER_MEMSWAP_LIMIT` *(opcionales; permiten ajustar el tope de RAM y swap asignado al contenedor)*
    - Para el **primer arranque (login inicial y verificación visual)**:
      ```env
      APPLY_MODE=auto-submit
@@ -141,6 +142,7 @@ Por seguridad, `docker-compose.yml` enlaza el puerto `6080` **únicamente a `127
    ```bash
    ssh -L 6080:127.0.0.1:6080 usuario@tu-vps
    ```
+   *(Si el servidor usa un puerto SSH personalizado, agregar `-p <puerto_ssh>`).*
 2. Abrí en tu navegador local `http://localhost:6080/vnc.html` e ingresá tu `VNC_PASSWORD`.
 3. El agente abrirá LinkedIn en Chrome y te avisará por Telegram. Iniciá sesión (resolviendo 2FA/CAPTCHA si LinkedIn lo solicita por ser una IP nueva) y respondé **`listo`** en Telegram.
 4. La sesión quedará guardada en el volumen `linkedini_data` y podrás ver al agente trabajar en vivo en noVNC.
@@ -255,7 +257,7 @@ El agente **no intenta burlar ni resolver CAPTCHAs automáticamente**; en su lug
   - **En modo visible (local con `HEADLESS=false` o VPS con `ENABLE_VNC=true` + `HEADLESS=false`)**: pausa la búsqueda sin cerrar Chromium, envía una alerta por Telegram y espera a que resuelvas el desafío manualmente en Chrome o noVNC. Al responder **`listo`** en Telegram (o presionar `[ENTER]` en consola), revalida la sesión y **reanuda exactamente donde quedó**.
   - **En modo `headless` (24/7 sin ventana)**: detiene la búsqueda actual de forma limpia sin reintentar en bucle (evitando agravar el bloqueo), registra el evento en SQLite (`LINKEDIN_CHALLENGE` / `LINKEDIN_AUTH_REQUIRED`) y te notifica por Telegram para que actives `ENABLE_VNC=true` + `HEADLESS=false` si necesitás intervenir.
 - **Guardrails preventivos**:
-  - **Perfil real persistente de Chromium**: conserva cookies y red nativa del navegador sin alterar TLS ni inyectar cabeceras artificiales.
+  - **Perfil real persistente de Chromium**: conserva cookies y red nativa del navegador sin alterar TLS ni inyectar cabeceras artificiales, limpiando locks huérfanos (`SingletonLock`) al reiniciar en Docker.
   - **Ritmo humano y topes estrictos**: aplica pausas aleatorias entre interacciones (`MIN_ACTION_DELAY_MS` / `MAX_ACTION_DELAY_MS`) y límites configurables por búsqueda y por día (`MAX_APPLICATIONS_PER_RUN`, `MAX_APPLICATIONS_PER_DAY`).
   - **Circuit breaker (freno automático)**: detiene la exploración ante 3 páginas vacías consecutivas o al detectar un límite diario de postulaciones en LinkedIn, y marca el cierre manual de la ventana como cancelación limpia en SQLite.
 
