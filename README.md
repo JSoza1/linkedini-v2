@@ -118,6 +118,7 @@ El proyecto incluye `Dockerfile`, `docker/entrypoint.sh`, `.dockerignore` y `doc
 2. En la pestaña **Environment** cargá las variables basadas en `.env.example`:
    - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` *(necesarios para subir archivos y controlar el agente remotamente)*
+   - `TZ` *(tu zona horaria IANA, ej. `America/Argentina/Buenos_Aires`, `Europe/Madrid`, `America/Bogota`, para que los horarios fijos y los logs coincidan con tu hora local)*
    - Para el **primer arranque (login inicial y verificación visual)**:
      ```env
      APPLY_MODE=auto-submit
@@ -151,7 +152,7 @@ Cuando confirmes que quedó logueado y funcionando correctamente:
    ENABLE_VNC=false
    HEADLESS=true
    ```
-2. Reiniciá el servicio. Con `ENABLE_VNC=false` no se inicia ningún proceso gráfico (`0 MB` de RAM extra) y Chromium se cierra automáticamente entre ciclos (en reposo el contenedor consume ~80–120 MB de RAM).
+2. Tocá **Deploy** (o **Redeploy**) en Dokploy para recrear el contenedor con las nuevas variables *(un `Stop + Start` mantiene las variables anteriores)*. Con `ENABLE_VNC=false` no se inicia ningún proceso gráfico (`0 MB` de RAM extra) y Chromium se cierra automáticamente entre ciclos (en reposo el contenedor consume ~80–120 MB de RAM).
 
 > **Convivencia Local vs VPS:** si querés hacer pruebas en tu PC local usando el **mismo** bot de Telegram y la misma cuenta de LinkedIn, presioná **Stop** en Dokploy primero para evitar conflictos de polling (`409 Conflict`) o sesiones simultáneas desde dos IPs distintas. Cuando termines, hacé `git push` y volvé a iniciar el servicio en Dokploy.
 
@@ -186,8 +187,8 @@ Cuando corre en modo `daemon` con Telegram habilitado, podés hablarle en lengua
 - **Filtros en vivo** *(aplican al pasar de página en la misma búsqueda)*:
   - *"Agregá nestjs a las buenas y sacá php de las malas"*
   - *"Mostrame las palabras negativas"*
-- **Programación de horarios**:
-  - *"Programá la búsqueda para las 09:00 y las 18:00"*
+- **Programación de horarios** *(dos modos excluyentes guardados en SQLite: al fijar horarios diarios se reemplaza el intervalo por defecto de `SEARCH_INTERVAL_MINUTES`, y viceversa; respetan la zona horaria `TZ` del servidor)*:
+  - *"Programá la búsqueda para las 09:00, 14:00 y 19:00"*
   - *"Cambiá el intervalo a cada 4 horas"*
   - *"A qué hora estás programado?"*
 - **Postulación directa por enlace**: *"postulate a este enlace https://www.linkedin.com/jobs/view/..."*

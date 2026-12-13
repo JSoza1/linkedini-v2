@@ -43,6 +43,9 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_POLL_INTERVAL_MS: ${TELEGRAM_POLL_INTERVAL_MS:-5000}
 
+      # Zona horaria IANA para horarios fijos y timestamps en logs (ej. America/Argentina/Buenos_Aires)
+      TZ: ${TZ:-UTC}
+
       # Visor noVNC bajo demanda (true solo para login inicial / depuración visual)
       ENABLE_VNC: ${ENABLE_VNC:-false}
       VNC_PASSWORD: ${VNC_PASSWORD:-}

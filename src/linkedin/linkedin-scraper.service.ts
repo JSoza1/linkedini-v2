@@ -277,7 +277,10 @@ export class LinkedInScraperService {
 
     const results: ScrapedJobCard[] = [];
     for (const rawCard of rawCards) {
-      const cleanTitle = this.rules.normalizeTitle(rawCard.title);
+      const cleanTitle = this.rules
+        .normalizeTitle(rawCard.title)
+        .replace(/^(seleccionado|selected),\s*/i, '')
+        .trim();
       if (cleanTitle.length < 3) {
         continue;
       }
@@ -332,18 +335,24 @@ export class LinkedInScraperService {
       ? `https://www.linkedin.com/jobs/view/${resolvedJobId}/`
       : page.url();
 
-    // Leer descripción: primero intenta el segundo LazyColumn (panel derecho nuevo), luego selectores clásicos
+    // Leer descripción: esperar brevemente (hasta ~5s) a que el panel derecho termine de cargar
     let description = '';
     const lazyColumnsCount = await page.locator(LINKEDIN_SELECTORS.lazyColumn).count();
     if (lazyColumnsCount >= 2) {
-      description = (
-        await page.locator(LINKEDIN_SELECTORS.lazyColumn).nth(1).innerText().catch(() => '')
-      ).trim();
+      const rightColumn = page.locator(LINKEDIN_SELECTORS.lazyColumn).nth(1);
+      for (let attempt = 0; attempt < 8; attempt++) {
+        description = (await rightColumn.innerText({ timeout: 2000 }).catch(() => '')).trim();
+        if (description.length >= 50) {
+          break;
+        }
+        await this.browser.humanDelay(500, 750);
+      }
     }
 
+    // Fallback para layout clásico con timeout corto (evita esperar 30s cuando no existe en UI 2026)
     if (description.length < 50) {
       const classicDesc = page.locator(LINKEDIN_SELECTORS.detailDescription).first();
-      description = (await classicDesc.innerText().catch(() => '')).trim();
+      description = (await classicDesc.innerText({ timeout: 2000 }).catch(() => '')).trim();
     }
 
     const isEasyApply = await page

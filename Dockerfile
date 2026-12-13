@@ -14,9 +14,10 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# Dependencias del sistema para gestión limpia de procesos (tini) y visor noVNC opcional
+# Dependencias del sistema para gestión limpia de procesos (tini), zonas horarias (tzdata) y visor noVNC opcional
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini \
+      tzdata \
       ca-certificates \
       openssl \
       xvfb \
