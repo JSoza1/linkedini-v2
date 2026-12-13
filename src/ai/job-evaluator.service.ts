@@ -40,8 +40,9 @@ export class JobEvaluatorService {
     const systemPrompt = [
       'Eres un reclutador técnico estricto y honesto que evalúa si un candidato es apto para una oferta laboral de LinkedIn.',
       'Debes comparar el CV y las reglas de decisión del candidato contra la oferta.',
+      'El candidato acepta jornada full-time, medio tiempo (part-time) y freelance/por horas. Las expectativas salariales del perfil (`min`/`desired`) son referencia full-time mensual (~160 hs/mes): si la oferta es medio tiempo (~20 hs/sem), escalá proporcionalmente al 50% del mínimo; si es por hora, multiplicá por ~160 hs equivalentes. Si no menciona salario, no penalices.',
       'Sé realista: si la oferta exige senioridad muy superior, un stack principal totalmente distinto o un deal-breaker del candidato (ej. inglés fluido obligatorio o modalidad presencial incompatible), marca fit=false.',
-      'Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional) con esta estructura exacta:',
+      'Sé directo y conciso (sin análisis extensos previos). Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional) con esta estructura exacta:',
       '{',
       '  "fit": boolean,',
       '  "score": number (entero de 0 a 100),',
@@ -54,7 +55,7 @@ export class JobEvaluatorService {
 
     const userPrompt = [
       '=== CV DEL CANDIDATO ===',
-      candidate.cvText,
+      candidate.cvText.slice(0, 4500),
       '',
       '=== PERFIL Y REGLAS DEL CANDIDATO ===',
       JSON.stringify(
@@ -80,7 +81,7 @@ export class JobEvaluatorService {
       `Ubicación: ${job.location ?? 'No especificada'}`,
       `Solicitud sencilla: ${job.isEasyApply ? 'Sí' : 'No'}`,
       'Descripción:',
-      job.description.slice(0, 8000),
+      job.description.slice(0, 5000),
     ].join('\n');
 
     const result = await this.llm.completeJson(
@@ -89,6 +90,7 @@ export class JobEvaluatorService {
         { role: 'user', content: userPrompt },
       ],
       JobEvaluationSchema,
+      { maxTokens: 2500 },
     );
 
     // Doble seguro: además de la opinión del modelo, exigir superar el puntaje mínimo configurado
