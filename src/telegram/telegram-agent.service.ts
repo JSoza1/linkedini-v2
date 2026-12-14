@@ -69,6 +69,23 @@ const ToolCallSchema = z.discriminatedUnion('tool', [
     tool: z.literal('get_stats'),
     args: z.object({}).default({}),
   }),
+  z.object({
+    tool: z.literal('list_memory'),
+    args: z.object({}).default({}),
+  }),
+  z.object({
+    tool: z.literal('set_memory'),
+    args: z.object({
+      key: z.string().min(2),
+      value: z.string().min(1),
+    }),
+  }),
+  z.object({
+    tool: z.literal('delete_memory'),
+    args: z.object({
+      key: z.string().min(2),
+    }),
+  }),
 ]);
 
 const AgentDecisionSchema = z.object({
@@ -126,12 +143,16 @@ export class TelegramAgentService {
       '9. stop_run: {} — detiene la búsqueda actualmente en curso (sin apagar el daemon ni Telegram). Usala cuando digan "pará", "para la búsqueda", "detené", "frená", "cortá" o "cancelá".',
       '10. apply_url: { "url": "https://www.linkedin.com/jobs/...", "mode": "auto-submit"|"fill-and-pause" (opcional — OMITILO salvo que el usuario pida explícitamente pausar antes de enviar) } — postula directamente a un enlace puntual de LinkedIn ignorando filtros.',
       '11. get_stats: {} — consulta estadísticas de ofertas y postulaciones de hoy.',
+      '12. list_memory: {} — lista los datos extra aprendidos del candidato almacenados en memoria persistente.',
+      '13. set_memory: { "key": "...", "value": "..." } — guarda o actualiza un dato extra del candidato en memoria persistente (ej. experiencia con herramientas de IA, licencia de conducir, nivel de una herramienta).',
+      '14. delete_memory: { "key": "..." } — elimina un dato extra de la memoria persistente.',
       '',
       'REGLAS:',
       '- Si el usuario pregunta si estás buscando ahora o qué estás haciendo, respondé usando exactamente el "Estado actual en vivo" que te paso abajo.',
+      '- Si el usuario te pregunta sobre algún dato suyo (ej. "cuánta experiencia tengo guardada en herramientas de IA?", "qué datos extra sabés de mí?"), usá la sección "Datos extra en memoria" de abajo y/o list_memory.',
       '- Cuando uses apply_url, NUNCA digas "ya me postulé": decí que estás abriendo la oferta para iniciar la postulación y que le avisás apenas termine.',
       '- Si el usuario pide varias acciones (ej. sumar 2 palabras y quitar 1), emití todos los toolCalls necesarios en el mismo turno.',
-      '- Nunca inventes listas ni estadísticas en "reply": cuando uses list_keywords, list_searches, get_schedule o get_stats, el sistema adjuntará automáticamente los datos reales debajo de tu respuesta, así que redactá "reply" como un encabezado breve en presente (ej. "Acá tenés las búsquedas configuradas:" o "Esta es tu programación actual:"), nunca como "te consulto y te digo".',
+      '- Nunca inventes listas ni estadísticas en "reply": cuando uses list_keywords, list_searches, list_memory, get_schedule o get_stats, el sistema adjuntará automáticamente los datos reales debajo de tu respuesta, así que redactá "reply" como un encabezado breve en presente (ej. "Acá tenés las búsquedas configuradas:" o "Esta es tu programación actual:"), nunca como "te consulto y te digo".',
       '- Respondé ÚNICAMENTE con un JSON válido:',
       '{ "toolCalls": [ { "tool": "...", "args": { ... } } ], "reply": "Respuesta corta y natural al usuario" }',
     ].join('\n');
@@ -140,11 +161,20 @@ export class TelegramAgentService {
       ? `BUSCANDO AHORA${runtimeStatus.currentSearchName ? ` (en "${runtimeStatus.currentSearchName}")` : ''}`
       : 'EN REPOSO (esperando próxima búsqueda programada o comando "iniciar")';
 
+    const learnedFacts = this.storage.listCandidateFacts();
+    const memorySummary =
+      learnedFacts.length > 0
+        ? learnedFacts.map((fact) => `• ${fact.factKey}: ${fact.factValue}`).join('\n')
+        : 'Sin datos extra guardados aún.';
+
     const userPrompt = [
       `Estado actual en vivo: ${liveStatusText}`,
       `Hora local actual: ${localTime}`,
       `Programación actual: ${currentSchedule}`,
       `IDs de búsquedas disponibles: ${searches.map((searchEntry) => `${searchEntry.id} (${searchEntry.enabled ? 'activa' : 'inactiva'})`).join(', ')}`,
+      '',
+      'Datos extra en memoria del candidato:',
+      memorySummary,
       '',
       `Mensaje del usuario: "${userMessage}"`,
     ].join('\n');
@@ -301,6 +331,38 @@ export class TelegramAgentService {
             .join('\n');
           executionOutputs.push(
             `📊 <b>Estadísticas:</b>\nPostulaciones hoy: <b>${stats.appliedToday}/${this.config.env.MAX_APPLICATIONS_PER_DAY}</b>\n${statusLines || 'Sin ofertas registradas aún.'}`,
+          );
+          break;
+        }
+
+        case 'list_memory': {
+          const facts = this.storage.listCandidateFacts();
+          if (facts.length === 0) {
+            executionOutputs.push('🧠 <b>Memoria extra:</b> todavía no hay datos guardados.');
+          } else {
+            const lines = facts.map(
+              (fact) =>
+                `• <code>${escapeTelegramHtml(fact.factKey)}</code>: ${escapeTelegramHtml(fact.factValue)}`,
+            );
+            executionOutputs.push(`🧠 <b>Datos extra en memoria (${facts.length}):</b>\n${lines.join('\n')}`);
+          }
+          break;
+        }
+
+        case 'set_memory': {
+          const saved = this.storage.upsertCandidateFact(call.args.key, call.args.value, 'manual');
+          executionOutputs.push(
+            `🧠 <b>Memoria actualizada:</b>\n<code>${escapeTelegramHtml(saved.factKey)}</code> = ${escapeTelegramHtml(saved.factValue)}`,
+          );
+          break;
+        }
+
+        case 'delete_memory': {
+          const deleted = this.storage.deleteCandidateFact(call.args.key);
+          executionOutputs.push(
+            deleted
+              ? `🗑️ <b>Dato eliminado de memoria:</b> <code>${escapeTelegramHtml(call.args.key)}</code>`
+              : `⚠️ No encontré <code>${escapeTelegramHtml(call.args.key)}</code> en la memoria.`,
           );
           break;
         }

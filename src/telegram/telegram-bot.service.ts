@@ -29,6 +29,7 @@ export class TelegramBotService implements OnApplicationShutdown {
   private isRunActive = false;
   private currentSearchName: string | null = null;
   private stopRunRequested = false;
+  private stopHandler: (() => Promise<void>) | null = null;
   private pendingRunRequest: ManualRunRequest | null = null;
   private pendingApplyRequest: { url: string; mode?: ApplyMode } | null = null;
   private humanInterventionResolver: ((replyText: string) => void) | null = null;
@@ -91,16 +92,34 @@ export class TelegramBotService implements OnApplicationShutdown {
     this.stopRunRequested = false;
   }
 
+  /** Registra un callback (ej. cerrar Chromium) que se ejecuta al instante cuando llega una orden de detención. */
+  setStopHandler(handler: (() => Promise<void>) | null): void {
+    this.stopHandler = handler;
+  }
+
   /** Indica si el usuario pidió detener la corrida actual desde Telegram. */
   isStopRequested(): boolean {
     return this.stopRunRequested;
+  }
+
+  /** Marca detención inmediata, desbloquea cualquier espera activa y ejecuta el cierre de navegador. */
+  private triggerImmediateStop(): void {
+    this.stopRunRequested = true;
+    if (this.humanInterventionResolver) {
+      const resolver = this.humanInterventionResolver;
+      this.humanInterventionResolver = null;
+      resolver('__STOP_RUN__');
+    }
+    if (this.stopHandler) {
+      void this.stopHandler().catch(() => {});
+    }
   }
 
   /**
    * Espera la respuesta del usuario por Telegram cuando una postulación requiere
    * intervención humana (ej. "continuar", "dejalo en blanco", "cancelar").
    */
-  waitForHumanIntervention(timeoutMs = 300000): Promise<string | null> {
+  waitForHumanIntervention(timeoutMs = 7 * 60 * 1000): Promise<string | null> {
     if (!this.isEnabled) {
       return Promise.resolve(null);
     }
@@ -198,6 +217,18 @@ export class TelegramBotService implements OnApplicationShutdown {
     if (!this.isEnabled) return;
     await this.client.sendMessage(
       `🚨 <b>Intervención requerida (${escapeTelegramHtml(context)})</b>\n${escapeTelegramHtml(reason)}`,
+    );
+  }
+
+  async notifyMemoryApplied(context: string, details: string[]): Promise<void> {
+    if (!this.isEnabled) return;
+    await this.client.sendMessage(
+      [
+        `🧠 <b>Dato aplicado y guardado en memoria (${escapeTelegramHtml(context)})</b>`,
+        ...details.map((line) => `• ${escapeTelegramHtml(line)}`),
+        '',
+        'Continuando con la postulación...',
+      ].join('\n'),
     );
   }
 
@@ -314,6 +345,37 @@ export class TelegramBotService implements OnApplicationShutdown {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
 
+    // PRIORIDAD MÁXIMA: "detener" / "parar" / "stop" pisa cualquier espera o proceso en curso y cierra Chromium al instante
+    if (
+      [
+        'detener',
+        '/detener',
+        'parar',
+        '/parar',
+        'para',
+        'stop',
+        '/stop',
+        'para la busqueda',
+        'detene la busqueda',
+        'detener la busqueda',
+        'frena la busqueda',
+        'cancela la busqueda',
+      ].includes(lowerText)
+    ) {
+      if (!this.isRunActive && !this.humanInterventionResolver) {
+        await this.client.sendMessage(
+          'ℹ️ No hay ninguna búsqueda en curso. Sigo escuchando para la próxima búsqueda programada.',
+        );
+        return;
+      }
+      this.triggerImmediateStop();
+      this.logger.warn('Telegram', '[CMD] Detención inmediata solicitada desde Telegram.');
+      await this.client.sendMessage(
+        '🛑 <b>Deteniendo la búsqueda actual...</b> Cierro el navegador al instante y quedo escuchando para la próxima búsqueda.',
+      );
+      return;
+    }
+
     // Si el bot está esperando una respuesta humana en un formulario, entregarle el mensaje directo
     if (this.humanInterventionResolver) {
       const resolver = this.humanInterventionResolver;
@@ -343,37 +405,6 @@ export class TelegramBotService implements OnApplicationShutdown {
       this.logger.info('Telegram', '[CMD] Inicio inmediato solicitado desde Telegram.');
       await this.client.sendMessage(
         '🚀 <b>Recibido.</b> Iniciando una búsqueda inmediata ahora mismo...',
-      );
-      return;
-    }
-
-    // Atajo instantáneo para detener la búsqueda actual (sin tildes para capturar "para la busqueda", "pará", etc.)
-    if (
-      [
-        'detener',
-        '/detener',
-        'parar',
-        '/parar',
-        'para',
-        'stop',
-        '/stop',
-        'para la busqueda',
-        'detene la busqueda',
-        'detener la busqueda',
-        'frena la busqueda',
-        'cancela la busqueda',
-      ].includes(lowerText)
-    ) {
-      if (!this.isRunActive) {
-        await this.client.sendMessage(
-          'ℹ️ No hay ninguna búsqueda en curso. Sigo escuchando para la próxima programada.',
-        );
-        return;
-      }
-      this.stopRunRequested = true;
-      this.logger.warn('Telegram', '[CMD] Detención de la búsqueda actual solicitada desde Telegram.');
-      await this.client.sendMessage(
-        '🛑 <b>Deteniendo la búsqueda actual...</b> Cierro el navegador y quedo escuchando para la próxima búsqueda.',
       );
       return;
     }
@@ -416,8 +447,8 @@ export class TelegramBotService implements OnApplicationShutdown {
         currentSearchName: this.currentSearchName,
       });
       if (result.requestedStop) {
-        if (this.isRunActive) {
-          this.stopRunRequested = true;
+        if (this.isRunActive || this.humanInterventionResolver) {
+          this.triggerImmediateStop();
         } else {
           await this.client.sendMessage(
             `${result.replyHtml}\n\nℹ️ No había ninguna búsqueda en curso en este momento.`,

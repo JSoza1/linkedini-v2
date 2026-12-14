@@ -168,8 +168,10 @@ export class EasyApplyFillerService {
             const earlyResult = await this.handleHumanIntervention(
               page,
               appId,
+              step,
               stepsCompleted,
               job,
+              candidate,
               plan,
               fieldByKey,
             );
@@ -307,8 +309,10 @@ export class EasyApplyFillerService {
   private async handleHumanIntervention(
     page: Page,
     appId: number,
+    stepIndex: number,
     stepsCompleted: number,
     job: JobContext,
+    candidate: CandidateBundle,
     plan: FormStepPlan,
     fieldByKey: Map<string, EasyApplyField>,
   ): Promise<EasyApplyResult | null> {
@@ -317,7 +321,17 @@ export class EasyApplyFillerService {
       .filter((answer) => answer.confidence === 'low')
       .map((answer) => fieldByKey.get(answer.fieldKey))
       .filter((field): field is EasyApplyField => Boolean(field));
-    const fieldSummaryLines = lowConfidenceFields.map((field) => {
+    const answeredKeys = new Set(plan.answers.map((answer) => answer.fieldKey));
+    const missingRequiredFields = Array.from(fieldByKey.values()).filter(
+      (field) => field.required && !answeredKeys.has(field.fieldKey),
+    );
+    const pendingFields = Array.from(
+      new Map(
+        [...lowConfidenceFields, ...missingRequiredFields].map((field) => [field.fieldKey, field]),
+      ).values(),
+    );
+
+    const fieldSummaryLines = pendingFields.map((field) => {
       const opts = field.options?.length ? ` (Opciones: ${field.options.join(' / ')})` : '';
       return `• ${field.label}${opts}`;
     });
@@ -325,7 +339,7 @@ export class EasyApplyFillerService {
       reason,
       ...(fieldSummaryLines.length > 0 ? ['', 'Campos con duda:', ...fieldSummaryLines] : []),
       '',
-      'Respondé "continuar" para seguir, o "cancelar" / "saltar" para omitir esta oferta.',
+      'Respondé directamente con el dato (ej. "24", "2 años", "Sí") para que lo complete y lo guarde en mi memoria, "continuar" si ya lo cargaste en Chrome, o "saltar" / "cancelar" para omitir.',
     ].join('\n');
 
     this.logger.warn('EasyApply', `Intervención humana requerida: ${reason}`);
@@ -348,14 +362,100 @@ export class EasyApplyFillerService {
 
     const decision = await this.waitForHumanDecision(
       `⚠️  [EasyApply] ${reason}\n` +
-        `   Completá o corregí en Chrome y presioná [ENTER] (o respondé por Telegram), o escribí 's' para cancelar: `,
+        `   Respondé con el dato (ej. "24", "2 años", "Sí"), [ENTER] si ya lo completaste en Chrome, o 'saltar' para cancelar: `,
     );
 
-    if (this.isCancelDecision(decision)) {
+    if (decision === '__STOP_RUN__') {
+      await this.discardModalSafely(page);
+      this.storage.updateApplication(appId, 'cancelled', stepsCompleted);
+      return { status: 'cancelled', stepsCompleted };
+    }
+
+    if (decision === '__TIMEOUT__') {
+      await this.discardModalSafely(page);
+      this.storage.updateApplication(appId, 'cancelled', stepsCompleted);
+      this.storage.updateJobStatus(job.linkedinJobId, 'new', 'auto');
+      this.logger.warn(
+        'EasyApply',
+        `⏱️ Tiempo agotado esperando respuesta para "${job.title}". Queda pendiente para reintentar y continúo buscando.`,
+      );
+      await this.telegram.notifyInterventionNeeded(
+        `EasyApply — ${job.title}`,
+        '⏱️ Tiempo agotado esperando respuesta. Omito esta oferta por ahora (queda pendiente para volver a preguntar) y sigo buscando.',
+      );
+      return { status: 'cancelled', stepsCompleted };
+    }
+
+    const normalizedDecision = decision
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    if (['s', 'saltar', 'cancelar', 'omitir', 'descartar'].includes(normalizedDecision)) {
       await this.discardModalSafely(page);
       this.storage.updateApplication(appId, 'cancelled', stepsCompleted);
       this.storage.updateJobStatus(job.linkedinJobId, 'skipped', 'human');
       return { status: 'cancelled', stepsCompleted };
+    }
+
+    if (
+      normalizedDecision === '' ||
+      ['continuar', 'listo', 'ok', 'seguir'].includes(normalizedDecision) ||
+      pendingFields.length === 0
+    ) {
+      return null;
+    }
+
+    // Razonar la respuesta libre del usuario en Telegram/consola, completar el formulario y guardar en memoria
+    const interpreted = await this.reasoner.interpretHumanReply(
+      decision,
+      pendingFields,
+      job,
+      candidate,
+    );
+
+    if (interpreted.action === 'cancel') {
+      await this.discardModalSafely(page);
+      this.storage.updateApplication(appId, 'cancelled', stepsCompleted);
+      this.storage.updateJobStatus(job.linkedinJobId, 'skipped', 'human');
+      return { status: 'cancelled', stepsCompleted };
+    }
+
+    if (interpreted.action === 'fill' && interpreted.answers.length > 0) {
+      const appliedDetails: string[] = [];
+      for (const answer of interpreted.answers) {
+        const field = fieldByKey.get(answer.fieldKey);
+        if (!field || !answer.value.trim()) continue;
+
+        await this.fillField(page, field, answer);
+        this.storage.recordApplicationAnswer({
+          applicationId: appId,
+          stepIndex,
+          fieldKey: answer.fieldKey,
+          fieldLabel: field.label,
+          fieldType: field.type,
+          answerValue: answer.value,
+          confidence: 'high',
+          reasoning: answer.reasoning,
+          source: 'human',
+        });
+        this.reasoner.saveLearnedAnswer(field, answer.value);
+        appliedDetails.push(`${field.label} => "${answer.value}"`);
+        this.logger.success(
+          'EasyApply',
+          `🧠 Dato interpretado desde Telegram: "${field.label}" => "${answer.value}"`,
+        );
+      }
+
+      for (const fact of interpreted.learnedFacts) {
+        const saved = this.storage.upsertCandidateFact(fact.key, fact.value, 'telegram');
+        appliedDetails.push(`Memoria guardada: ${saved.factKey} = ${saved.factValue}`);
+      }
+
+      if (appliedDetails.length > 0) {
+        await this.telegram.notifyMemoryApplied(`EasyApply — ${job.title}`, appliedDetails);
+      }
     }
 
     return null;
@@ -630,7 +730,7 @@ export class EasyApplyFillerService {
   private async waitForHumanDecision(consolePrompt: string): Promise<string> {
     if ((this.config.env.HEADLESS || !process.stdin.isTTY) && this.telegram.isEnabled) {
       this.logger.info('EasyApply', 'Esperando respuesta en Telegram...');
-      return (await this.telegram.waitForHumanIntervention()) ?? 's';
+      return (await this.telegram.waitForHumanIntervention()) ?? '__TIMEOUT__';
     }
     if (!this.telegram.isEnabled) {
       return this.promptUser(`\n${consolePrompt}`);
@@ -640,7 +740,7 @@ export class EasyApplyFillerService {
     const consolePromise = this.promptUser(`\n${consolePrompt}`, abortController.signal);
     const telegramPromise = this.telegram.waitForHumanIntervention().then((reply) => {
       abortController.abort();
-      return reply ?? 's';
+      return reply ?? '__TIMEOUT__';
     });
     return Promise.race([consolePromise, telegramPromise]);
   }

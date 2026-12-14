@@ -172,4 +172,58 @@ describe('AI Module (Nemotron OpenAI-compatible)', () => {
     assert.equal(plan.needsHuman, true);
     assert.ok(plan.humanReason?.includes('Opción Inventada'));
   });
+
+  it('interpreta respuestas libres por Telegram y persiste hechos en memoria (candidate_memory)', async () => {
+    const replyJson = JSON.stringify({
+      action: 'fill',
+      answers: [
+        {
+          fieldKey: 's3_f4',
+          value: '24',
+          reasoning: 'El usuario indicó 2 años, equivalente a 24 meses.',
+        },
+      ],
+      learnedFacts: [
+        {
+          key: 'experiencia con herramientas de ia (chatgpt, copilot, devin, windsurf)',
+          value: '24 meses (2 años)',
+        },
+      ],
+    });
+
+    const llm = new LlmClient(config, makeMockFetch(replyJson));
+    const reasoner = new FormReasonerService(llm, storage, rules);
+
+    const resolution = await reasoner.interpretHumanReply(
+      'pone 2 años',
+      [
+        {
+          fieldKey: 's3_f4',
+          type: 'number',
+          label: '¿Cuántos meses de experiencia tenés con herramientas de IA?',
+          required: true,
+        },
+      ],
+      {
+        linkedinJobId: '456',
+        title: 'Desarrollador Java Trainee',
+        description: '...',
+        isEasyApply: true,
+      },
+      mockCandidate,
+    );
+
+    assert.equal(resolution.action, 'fill');
+    assert.equal(resolution.answers[0]?.value, '24');
+    assert.equal(resolution.answers[0]?.source, 'human');
+    assert.equal(resolution.learnedFacts.length, 1);
+
+    const saved = storage.upsertCandidateFact(
+      resolution.learnedFacts[0]!.key,
+      resolution.learnedFacts[0]!.value,
+      'telegram',
+    );
+    assert.equal(storage.listCandidateFacts().some((f) => f.factKey === saved.factKey), true);
+    assert.equal(storage.deleteCandidateFact(saved.factKey), true);
+  });
 });
