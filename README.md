@@ -8,13 +8,12 @@
 
 ## ✨ Qué hace el agente
 
-- **🧠 Razonamiento semántico contra el perfil del candidato**: evalúa cada oferta contra el CV (`private/cv.md`) y las reglas estructuradas (`private/profile.json`: experiencia por tecnología, expectativas salariales multi-moneda `ARS`/`USD`/`EUR`, modalidad, zonas permitidas y *deal-breakers*), emitiendo puntaje (`0–100`) y justificación. Soporta jornadas **full-time, medio tiempo (part-time) y freelance/por horas** con escalado salarial proporcional automático.
+- **🧠 Razonamiento semántico contra el perfil del candidato**: evalúa cada oferta contra el CV (`private/cv.md`) y las reglas estructuradas (`private/profile.json`: experiencia por tecnología, expectativas salariales multi-moneda `ARS`/`USD`/`EUR`, reglas de modalidad/ubicación `workModeRules` y `decisionRules`), emitiendo puntaje (`0–100`) y justificación. Soporta jornadas **full-time, medio tiempo (part-time) y freelance/por horas** con escalado salarial proporcional automático.
 - **⚡ Pipeline en cascada (0 tokens desperdiciados)**:
-  1. **Memoria en SQLite**: omite ofertas ya evaluadas con la misma política (`policyHash`), descartadas o ya postuladas.
-  2. **Filtro rápido de título**: aplica palabras positivas y negativas con límites Unicode exactos (soporta `.net`, `c#`, `c++`, `ux/ui` sin falsos positivos como `java` vs `javascript`).
-  3. **Filtro local de ubicación y modalidad**: descarta antes de abrir la tarjeta puestos presenciales o híbridos fuera de las zonas permitidas.
-  4. **Filtro rápido de idioma**: descarta descripciones en idiomas excluidos antes de consultar al LLM.
-  5. **Evaluación con IA**: solo se ejecuta sobre ofertas nuevas que superaron todos los filtros locales.
+  1. **Memoria en SQLite**: omite ofertas ya evaluadas con la misma política (`policyHash`), descartadas por idioma, revisadas por humano o ya postuladas.
+  2. **Filtro rápido de idioma**: descarta descripciones en idiomas excluidos (`private/keywords.json`) antes de consultar al LLM.
+  3. **Evaluación con IA**: evalúa semánticamente título, descripción, stack, experiencia, modalidad y ubicación sobre las ofertas nuevas que superaron el filtro de idioma.
+- **📋 Resumen inteligente de ofertas no postuladas**: al finalizar cada búsqueda, envía por Telegram un listado con el motivo y el enlace de las ofertas nuevas que no se postularon, recordándolas en SQLite (`notified_not_applied`) para no repetir avisos en corridas posteriores.
 - **🤖 Acciones en formularios dinámicos (Easy Apply)**:
   - Inspecciona paso a paso cada pantalla del modal (`text`, `number`, `tel`, `email`, `textarea`, `select`, `radio`, `checkbox`, `typeahead`, `file`) con desplazamiento vertical automático.
   - Confirma autocompletables (`typeahead` como ciudad/ubicación), detecta opciones reales en grupos `radio`, maneja checkboxes estilizados y devuelve cifras limpias en preguntas salariales/numéricas (ajustándose inteligentemente al rango publicado en la oferta y a jornadas part-time para evitar descartes automáticos).
@@ -23,9 +22,9 @@
   - `dry-run`: evalúa ofertas con IA sin abrir formularios.
   - `fill-and-pause`: completa los formularios con IA y pausa antes de enviar para revisión manual.
   - `auto-submit`: postula automáticamente cuando la confianza es alta, respetando límites por búsqueda y por día.
-  - **Guardrails y gestión de memoria en vivo**: validación de sesión vía cookie `li_at`, pausa interactiva ante login/CAPTCHA (reanudable desde Telegram con `listo`), detección de bloqueos silenciosos, freno ante 3 páginas vacías seguidas y reciclaje automático de Chromium entre búsquedas para controlar el consumo de RAM en VPS.
+  - **Guardrails y gestión de memoria en vivo**: validación de sesión vía cookie `li_at`, pausa interactiva ante login/CAPTCHA (reanudable desde Telegram con `listo`), detección de bloqueos silenciosos, freno ante 6 páginas vacías seguidas y reciclaje automático de Chromium entre búsquedas para controlar el consumo de RAM en VPS.
 - **💬 Agente conversacional en Telegram (Tool Calling)**:
-  - Control remoto en lenguaje natural incluso durante una búsqueda: agregar/quitar/listar keywords (aplican al pasar de página), programar horarios fijos o intervalos, activar/desactivar búsquedas, consultar estado en vivo, postular a una URL puntual y frenar/disparar con `detener` o `iniciar`.
+  - Control remoto en lenguaje natural incluso durante una búsqueda: gestionar frases del filtro de idioma (aplican al pasar de página), administrar datos extra en memoria persistente (`set_memory` / `list_memory` / `delete_memory`), programar horarios fijos o intervalos, activar/desactivar búsquedas, consultar estado en vivo, postular a una URL puntual, consultar cómo actualizar archivos y frenar/disparar con `detener` o `iniciar`.
   - **Carga remota y segura de `private/`**: si desplegás en un VPS sin archivos privados, el agente queda en espera y podés enviarle `cv.md`, `profile.json`, `searches.json`, `keywords.json` y tu `.pdf` como adjuntos en tu chat autorizado (validados con lista blanca, firma mágica PDF y Zod antes de guardarse).
 
 ---
@@ -83,9 +82,9 @@ La carpeta `private/` está excluida en `.gitignore` y `.dockerignore` para prot
 | Plantilla en `config/` | Archivo destino en `private/` | Propósito |
 | --- | --- | --- |
 | `config/cv.example.md` | `private/cv.md` | Tu CV en texto/markdown que lee la IA para evaluar aptitud y responder formularios. |
-| `config/profile.example.json` | `private/profile.json` | Perfil estructurado (contacto, años por tecnología, salarios multi-moneda, disponibilidad, zonas permitidas y reglas). |
+| `config/profile.example.json` | `private/profile.json` | Perfil estructurado (contacto, años por tecnología, salarios multi-moneda, disponibilidad, `workModeRules` y `decisionRules`). |
 | `config/searches.example.json` | `private/searches.json` | URLs de búsqueda de LinkedIn Empleos con tus filtros nativos. |
-| `config/keywords.example.json` | `private/keywords.json` | Listas editables de palabras positivas, negativas y filtro de idioma. |
+| `config/keywords.example.json` | `private/keywords.json` | Lista editable de frases para el filtro local de idioma (`language`). |
 | *(opcional)* | `private/<tu-cv>.pdf` | Tu CV en PDF para adjuntar en formularios (referenciado en `cvPdfPath` dentro de `profile.json`). |
 
 ### 4. Validar entorno, guardar sesión y arrancar
@@ -186,9 +185,11 @@ Cuando confirmes que quedó logueado y funcionando correctamente:
 Cuando corre en modo `daemon` con Telegram habilitado, podés hablarle en lenguaje natural incluso mientras está buscando:
 
 - **Control inmediato**: escribí `iniciar` para lanzar una búsqueda fuera de horario, o `detener` / `parar` para frenar la búsqueda actual dejando el agente en espera.
-- **Filtros en vivo** *(aplican al pasar de página en la misma búsqueda)*:
-  - *"Agregá nestjs a las buenas y sacá php de las malas"*
-  - *"Mostrame las palabras negativas"*
+- **Filtro de idioma en vivo** *(aplica al pasar de página en la misma búsqueda)*:
+  - *"Agregá 'we are hiring' al filtro de idioma"* / *"Sacá 'must have' del filtro de idioma"*
+  - *"Mostrame el filtro de idioma"*
+- **Memoria persistente del candidato**:
+  - *"Guardá en memoria que tengo licencia de conducir B1"* / *"¿Qué datos extra sabés de mí?"*
 - **Programación de horarios** *(dos modos excluyentes guardados en SQLite: al fijar horarios diarios se reemplaza el intervalo por defecto de `SEARCH_INTERVAL_MINUTES`, y viceversa; respetan la zona horaria `TZ` del servidor)*:
   - *"Programá la búsqueda para las 09:00, 14:00 y 19:00"*
   - *"Cambiá el intervalo a cada 4 horas"*
@@ -220,7 +221,7 @@ linkedini-v2/
 │   ├── app.module.ts           # Módulo raíz de NestJS
 │   ├── common/                 # Configuración Zod, validación de archivos privados, errores sanitizados y logger
 │   ├── storage/                # Conexión node:sqlite (WAL) y repositorio de datos
-│   ├── filter/                 # Filtrado local rápido (título, ubicación/modalidad, idioma)
+│   ├── filter/                 # Extracción/normalización de URLs de LinkedIn y filtro local de idioma
 │   ├── ai/                     # Cliente LLM OpenAI-compatible, evaluador de CV y razonador de formularios
 │   ├── browser/                # Gestión de Chromium persistente y pausas humanas
 │   ├── linkedin/               # Selectores, scraper, inspector y rellenador de Easy Apply
@@ -237,11 +238,11 @@ La suite se ejecuta con `npm test` (o `npm run check` junto con typecheck, lint 
 
 | Archivo | Tipo | Qué verifica |
 | --- | --- | --- |
-| `test/rules-filter.test.ts` | **Unitario** | Extracción de IDs de LinkedIn, filtrado de títulos, idioma y ubicación/modalidad sin red ni DB. |
+| `test/rules-filter.test.ts` | **Unitario** | Extracción de IDs de LinkedIn, normalización de URLs y filtro de idioma sin red ni DB. |
 | `test/private-files.test.ts` | **Unitario + Integración (FS temporal + Mocks HTTP)** | Lista blanca de `private/`, bloqueo de *path traversal*, firma mágica PDF, validación Zod, sanitizado de tokens de Telegram y carga segura solo desde el chat autorizado. |
 | `test/storage.test.ts` | **Integración (SQLite `:memory:`)** | Migraciones, seed de keywords, protección de revisiones humanas, caché de respuestas y conteo diario. |
-| `test/ai-reasoning.test.ts` | **Unitario + Integración (Mocks HTTP + SQLite `:memory:`)** | Limpieza de bloques `<think>`/markdown, umbral `minAiScore` y razonamiento de formularios con `needsHuman`. |
-| `test/telegram.test.ts` | **Integración (Mocks HTTP + FS temporal + SQLite `:memory:`)** | Seguridad por `chat_id`, Tool Calling del agente, actualización de `keywords.json`, horarios, postulación directa por URL y comandos `iniciar` / `detener`. |
+| `test/ai-reasoning.test.ts` | **Unitario + Integración (Mocks HTTP + SQLite `:memory:`)** | Limpieza de bloques `<think>`/markdown, umbral `minAiScore`, razonamiento de formularios con `needsHuman` y memoria persistente. |
+| `test/telegram.test.ts` | **Integración (Mocks HTTP + FS temporal + SQLite `:memory:`)** | Seguridad por `chat_id`, Tool Calling del agente, actualización del filtro de idioma, horarios, postulación directa por URL, resumen de ofertas no postuladas sin duplicados y comandos `iniciar` / `detener`. |
 | `test/bootstrap.test.ts` | **Integración / Smoke (NestJS DI)** | Verifica que `AppModule` resuelve todo el grafo de inyección de dependencias sin errores. |
 
 > **Nota sobre E2E:** no se ejecutan tests E2E automáticos contra LinkedIn en vivo dentro de `npm test` para evitar tráfico automatizado innecesario sobre la cuenta. La validación en vivo se realiza de forma controlada con `npm run cli -- run --mode=dry-run` y `fill-and-pause`.
@@ -259,7 +260,7 @@ El agente **no intenta burlar ni resolver CAPTCHAs automáticamente**; en su lug
 - **Guardrails preventivos**:
   - **Perfil real persistente de Chromium**: conserva cookies y red nativa del navegador sin alterar TLS ni inyectar cabeceras artificiales, limpiando locks huérfanos (`SingletonLock`) al reiniciar en Docker.
   - **Ritmo humano y topes estrictos**: aplica pausas aleatorias entre interacciones (`MIN_ACTION_DELAY_MS` / `MAX_ACTION_DELAY_MS`) y límites configurables por búsqueda y por día (`MAX_APPLICATIONS_PER_RUN`, `MAX_APPLICATIONS_PER_DAY`).
-  - **Circuit breaker (freno automático)**: detiene la exploración ante 3 páginas vacías consecutivas o al detectar un límite diario de postulaciones en LinkedIn, y marca el cierre manual de la ventana como cancelación limpia en SQLite.
+  - **Circuit breaker (freno automático)**: detiene la exploración ante 6 páginas vacías consecutivas o al detectar un límite diario de postulaciones en LinkedIn, y marca el cierre manual de la ventana como cancelación limpia en SQLite.
 
 ---
 

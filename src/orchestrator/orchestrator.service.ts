@@ -126,14 +126,14 @@ export class OrchestratorService {
             } else {
               this.logger.warn(
                 'Search',
-                `0 tarjetas detectadas en esta página (racha vacía: ${consecutiveEmptyPages}/3).`,
+                `0 tarjetas detectadas en esta página (racha vacía: ${consecutiveEmptyPages}/6).`,
               );
             }
 
-            if (consecutiveEmptyPages >= 3) {
+            if (consecutiveEmptyPages >= 6) {
               const alertMessage =
                 softBlockReason ??
-                '3 páginas seguidas con 0 tarjetas: posible bloqueo silencioso o cambio de DOM en LinkedIn.';
+                '6 páginas seguidas con 0 tarjetas: posible bloqueo silencioso o cambio de DOM en LinkedIn.';
               if (this.config.env.HEADLESS) {
                 throw new AppError('LINKEDIN_SELECTOR_EMPTY', alertMessage);
               }
