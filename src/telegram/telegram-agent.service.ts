@@ -8,20 +8,18 @@ import { StorageRepository } from '../storage/storage.repository.js';
 import { escapeTelegramHtml } from './telegram.client.js';
 import { TelegramScheduleService } from './telegram-schedule.service.js';
 
-const KeywordBucketSchema = z.enum(['positive', 'negative', 'language']);
-
 const ToolCallSchema = z.discriminatedUnion('tool', [
   z.object({
     tool: z.literal('add_keyword'),
-    args: z.object({ bucket: KeywordBucketSchema, term: z.string().min(1) }),
+    args: z.object({ bucket: z.literal('language').default('language'), term: z.string().min(1) }),
   }),
   z.object({
     tool: z.literal('remove_keyword'),
-    args: z.object({ bucket: KeywordBucketSchema, term: z.string().min(1) }),
+    args: z.object({ bucket: z.literal('language').default('language'), term: z.string().min(1) }),
   }),
   z.object({
     tool: z.literal('list_keywords'),
-    args: z.object({ bucket: z.enum(['positive', 'negative', 'language', 'all']).default('all') }),
+    args: z.object({ bucket: z.literal('language').default('language') }).default({ bucket: 'language' }),
   }),
   z.object({
     tool: z.literal('list_searches'),
@@ -132,9 +130,9 @@ export class TelegramAgentService {
       'Eres Linkedini, el agente buscador de empleos en LinkedIn. Si te preguntan quién sos, presentate como Linkedini, el agente buscador de empleos en LinkedIn. Hablás en español claro, directo y profesional (evitá muletillas exageradas como "Che").',
       'Tenés acceso a herramientas (toolCalls) para gestionar el bot de búsqueda de empleo en LinkedIn.',
       'Herramientas disponibles:',
-      '1. add_keyword: { "bucket": "positive"|"negative"|"language", "term": "..." } — suma una palabra/frase al filtro.',
-      '2. remove_keyword: { "bucket": "positive"|"negative"|"language", "term": "..." } — quita una palabra/frase del filtro.',
-      '3. list_keywords: { "bucket": "positive"|"negative"|"language"|"all" } — lista las palabras configuradas.',
+      '1. add_keyword: { "bucket": "language", "term": "..." } — suma una frase al filtro de idioma (keywords.json).',
+      '2. remove_keyword: { "bucket": "language", "term": "..." } — quita una frase del filtro de idioma (keywords.json).',
+      '3. list_keywords: { "bucket": "language" } — lista las frases configuradas en el filtro de idioma.',
       '4. list_searches: {} — lista las búsquedas de LinkedIn configuradas (activas e inactivas).',
       '5. toggle_search: { "searchId": "...", "enabled": true|false } — activa o desactiva una búsqueda por ID.',
       '6. get_schedule: {} — consulta el horario/intervalo programado actual.',
@@ -151,7 +149,7 @@ export class TelegramAgentService {
       '- Si el usuario pregunta si estás buscando ahora o qué estás haciendo, respondé usando exactamente el "Estado actual en vivo" que te paso abajo.',
       '- Si el usuario te pregunta sobre algún dato suyo (ej. "cuánta experiencia tengo guardada en herramientas de IA?", "qué datos extra sabés de mí?"), usá la sección "Datos extra en memoria" de abajo y/o list_memory.',
       '- Si el usuario pregunta cómo actualizar su CV, perfil, búsquedas o keywords (en natural, sin usar tools), explicá exactamente cómo funciona tu actualización:',
-      '  1. Puede enviarte directamente por este chat de Telegram los archivos adjuntos: cv.md (CV en texto/markdown para la IA), profile.json (datos estructurados, experiencia por tecnología, salarios y reglas), searches.json (URLs de búsqueda en LinkedIn), keywords.json (palabras positivas/negativas/idioma) y su CV en .pdf (el nombre del PDF debe coincidir con "cvPdfPath" en profile.json).',
+      '  1. Puede enviarte directamente por este chat de Telegram los archivos adjuntos: cv.md (CV en texto/markdown para la IA), profile.json (datos estructurados, experiencia por tecnología, salarios y reglas), searches.json (URLs de búsqueda en LinkedIn), keywords.json (frases del filtro de idioma) y su CV en .pdf (el nombre del PDF debe coincidir con "cvPdfPath" en profile.json).',
       '  2. Cada adjunto se valida automáticamente (lista blanca, esquema Zod, firma %PDF- y mínimo 50 caracteres en cv.md) y se guarda en caliente en private/ sin necesidad de reiniciar ni hacer deploy.',
       '  3. Al cambiar cv.md o profile.json se recalcula el policyHash, por lo que las ofertas que antes quedaron en rejected_ai o external_fit se vuelven a evaluar automáticamente en el próximo ciclo.',
       '  4. Recordale también actualizar el PDF manualmente en su perfil/solicitudes de LinkedIn si ya tenía uno guardado en su cuenta.',
@@ -206,15 +204,15 @@ export class TelegramAgentService {
         case 'add_keyword': {
           const keywords = this.config.loadKeywords();
           const term = call.args.term.trim().toLowerCase();
-          if (keywords[call.args.bucket].includes(term)) {
+          if (keywords.language.includes(term)) {
             executionOutputs.push(
-              `⚠️ <code>${escapeTelegramHtml(term)}</code> ya estaba en <b>${call.args.bucket}</b>.`,
+              `⚠️ <code>${escapeTelegramHtml(term)}</code> ya estaba en <b>language</b>.`,
             );
           } else {
-            keywords[call.args.bucket].push(term);
+            keywords.language.push(term);
             this.config.saveKeywords(keywords);
             executionOutputs.push(
-              `✅ Sumada a <b>${call.args.bucket}</b>: <code>${escapeTelegramHtml(term)}</code>`,
+              `✅ Sumada a <b>language</b>: <code>${escapeTelegramHtml(term)}</code>`,
             );
           }
           break;
@@ -223,16 +221,16 @@ export class TelegramAgentService {
         case 'remove_keyword': {
           const keywords = this.config.loadKeywords();
           const term = call.args.term.trim().toLowerCase();
-          const idx = keywords[call.args.bucket].indexOf(term);
+          const idx = keywords.language.indexOf(term);
           if (idx === -1) {
             executionOutputs.push(
-              `⚠️ <code>${escapeTelegramHtml(term)}</code> no estaba en <b>${call.args.bucket}</b>.`,
+              `⚠️ <code>${escapeTelegramHtml(term)}</code> no estaba en <b>language</b>.`,
             );
           } else {
-            keywords[call.args.bucket].splice(idx, 1);
+            keywords.language.splice(idx, 1);
             this.config.saveKeywords(keywords);
             executionOutputs.push(
-              `🗑️ Quitada de <b>${call.args.bucket}</b>: <code>${escapeTelegramHtml(term)}</code>`,
+              `🗑️ Quitada de <b>language</b>: <code>${escapeTelegramHtml(term)}</code>`,
             );
           }
           break;
@@ -240,19 +238,9 @@ export class TelegramAgentService {
 
         case 'list_keywords': {
           const keywords = this.config.loadKeywords();
-          const buckets: Array<'positive' | 'negative' | 'language'> =
-            call.args.bucket === 'all' ? ['positive', 'negative', 'language'] : [call.args.bucket];
-          for (const bucket of buckets) {
-            const label =
-              bucket === 'positive'
-                ? '✅ Positivas'
-                : bucket === 'negative'
-                  ? '🚫 Negativas'
-                  : '🌐 Idioma';
-            executionOutputs.push(
-              `<b>${label} (${keywords[bucket].length}):</b>\n${escapeTelegramHtml(keywords[bucket].join(', '))}`,
-            );
-          }
+          executionOutputs.push(
+            `<b>🌐 Idioma (${keywords.language.length}):</b>\n${escapeTelegramHtml(keywords.language.join(', '))}`,
+          );
           break;
         }
 

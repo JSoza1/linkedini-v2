@@ -38,7 +38,6 @@ const mockCandidate: CandidateBundle = {
     workAuthorization: 'Autorizado en Argentina',
     willingToRelocate: false,
     preferredWorkModes: ['remote', 'hybrid'],
-    allowedHybridLocations: [],
     decisionRules: { mustMatch: ['React'], dealBreakers: ['Inglés fluido'], minAiScore: 70 },
     extraFaq: {},
     cvPdfPath: 'cv.pdf',

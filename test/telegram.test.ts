@@ -55,7 +55,7 @@ describe('TelegramBotService + TelegramAgentService (Tool Calling)', () => {
   );
   writeFileSync(
     join(privateDir, 'keywords.json'),
-    JSON.stringify({ positive: ['react'], negative: ['cobol', 'php'], language: ['must have'] }),
+    JSON.stringify({ language: ['must have', 'nossa equipe'] }),
     'utf-8',
   );
   writeFileSync(
@@ -106,8 +106,8 @@ describe('TelegramBotService + TelegramAgentService (Tool Calling)', () => {
               message: {
                 content: JSON.stringify({
                   toolCalls: [
-                    { tool: 'add_keyword', args: { bucket: 'positive', term: 'nestjs' } },
-                    { tool: 'remove_keyword', args: { bucket: 'negative', term: 'php' } },
+                    { tool: 'add_keyword', args: { bucket: 'language', term: 'stiamo cercando' } },
+                    { tool: 'remove_keyword', args: { bucket: 'language', term: 'nossa equipe' } },
                     {
                       tool: 'set_schedule',
                       args: { mode: 'daily_times', dailyTimes: ['09:00', '18:00'] },
@@ -177,8 +177,8 @@ describe('TelegramBotService + TelegramAgentService (Tool Calling)', () => {
 
     // Verificar resultados de las tools
     const updatedKeywords = config.loadKeywords();
-    assert.ok(updatedKeywords.positive.includes('nestjs'));
-    assert.ok(!updatedKeywords.negative.includes('php'));
+    assert.ok(updatedKeywords.language.includes('stiamo cercando'));
+    assert.ok(!updatedKeywords.language.includes('nossa equipe'));
 
     const savedSchedule = schedule.getSchedule();
     assert.equal(savedSchedule.mode, 'daily_times');
@@ -297,5 +297,62 @@ describe('TelegramBotService + TelegramAgentService (Tool Calling)', () => {
     assert.deepEqual(applyReq, { url: targetUrl, mode: 'auto-submit' });
     assert.equal(bot.consumeApplyRequest(), null);
     assert.ok(sentMessages.some((msg) => msg.includes(targetUrl)));
+  });
+
+  it('envía resumen de ofertas no postuladas con motivo y enlace y no las repite en corridas siguientes', async () => {
+    const sentTexts: string[] = [];
+    const mockTgFetch: FetchLike = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+      if (body.text) sentTexts.push(body.text);
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
+    }) as FetchLike;
+
+    const llmClient = new LlmClient(config, mockTgFetch);
+    const agent = new TelegramAgentService(llmClient, config, storage, schedule, logger);
+    const tgClient = new TelegramClient(config, logger, mockTgFetch);
+    const bot = new TelegramBotService(config, tgClient, storage, agent, logger);
+
+    const sampleNotApplied = [
+      {
+        jobKey: '4503973285',
+        title: 'Senior COBOL Developer',
+        company: 'Banco Demo',
+        url: 'https://www.linkedin.com/jobs/view/4503973285/',
+        reason: 'IA 20/100 — Stack mayoritariamente ajeno al CV',
+      },
+      {
+        jobKey: '4503973286',
+        title: 'Backend Engineer',
+        company: null,
+        url: 'https://www.linkedin.com/jobs/view/4503973286/',
+        reason: 'Idioma excluido ("we are looking for")',
+      },
+    ];
+
+    await bot.notifyRunFinished(
+      1,
+      { cardsSeen: 10, newJobs: 3, aiFitCount: 1, appliedCount: 1 },
+      'finalizada',
+      sampleNotApplied,
+    );
+
+    assert.equal(sentTexts.length, 2);
+    assert.ok(sentTexts[0]?.includes('No postuladas (nuevas): 2'));
+    assert.ok(sentTexts[1]?.includes('Resumen de ofertas no postuladas (2)'));
+    assert.ok(sentTexts[1]?.includes('Senior COBOL Developer'));
+    assert.ok(sentTexts[1]?.includes('IA 20/100 — Stack mayoritariamente ajeno al CV'));
+    assert.ok(sentTexts[1]?.includes('https://www.linkedin.com/jobs/view/4503973285/'));
+    assert.ok(sentTexts[1]?.includes('https://www.linkedin.com/jobs/view/4503973286/'));
+
+    // Segunda llamada con las mismas ofertas: NO debe volver a informarlas
+    sentTexts.length = 0;
+    await bot.notifyRunFinished(
+      2,
+      { cardsSeen: 5, newJobs: 0, aiFitCount: 0, appliedCount: 0 },
+      'finalizada',
+      sampleNotApplied,
+    );
+    assert.equal(sentTexts.length, 1);
+    assert.ok(!sentTexts[0]?.includes('No postuladas'));
   });
 });

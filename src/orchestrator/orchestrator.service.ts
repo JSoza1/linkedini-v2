@@ -12,7 +12,7 @@ import { RulesFilterService } from '../filter/rules-filter.service.js';
 import { EasyApplyFillerService } from '../linkedin/easy-apply-filler.service.js';
 import { LinkedInScraperService } from '../linkedin/linkedin-scraper.service.js';
 import { StorageRepository } from '../storage/storage.repository.js';
-import { TelegramBotService } from '../telegram/telegram-bot.service.js';
+import { type NotAppliedJobSummary, TelegramBotService } from '../telegram/telegram-bot.service.js';
 
 export interface RunSummary {
   runId: number;
@@ -60,6 +60,7 @@ export class OrchestratorService {
       aiFitCount: 0,
       appliedCount: 0,
     };
+    const notApplied: NotAppliedJobSummary[] = [];
 
     const appliedTodayStart = this.storage.countSubmittedApplicationsToday();
     // Caché efímero solo para esta corrida: evita re-cliquear la misma tarjeta entre URLs solapadas
@@ -108,8 +109,6 @@ export class OrchestratorService {
           }
           // Recarga keywords en cada página para aplicar en vivo cambios hechos desde Telegram
           const keywords = this.config.loadKeywords();
-          const positives = keywords.positive;
-          const negatives = keywords.negative;
           const languageFilters = keywords.language;
 
           await this.ensureAuthenticatedOrPause(page, `${search.id} pág ${pageNum}`);
@@ -183,45 +182,8 @@ export class OrchestratorService {
               continue;
             }
 
-            // 2. Filtro rápido de título (0 clics, 0 tokens IA)
-            const titleEval = this.rules.evaluateTitle(card.title, positives, negatives);
-            if (!titleEval.passed) {
-              if (card.linkedinJobId && card.url) {
-                this.storage.upsertJob({
-                  linkedinJobId: card.linkedinJobId,
-                  url: card.url,
-                  title: card.title,
-                  company: card.company,
-                  location: card.location,
-                  isEasyApply: card.hasEasyApplyBadge,
-                  searchId: search.id,
-                  status: 'rejected_title',
-                  rejectReason: titleEval.rejectedBy ?? 'title_filtered',
-                });
-              }
-              this.logger.debug(
-                'Filter',
-                `Descartada por título (${titleEval.rejectedBy}): ${card.title}`,
-              );
-              continue;
-            }
-
-            // 2b. Filtro rápido de ubicación y modalidad en la tarjeta (0 clics, 0 tokens IA)
-            const locationEval = this.rules.evaluateLocationAndMode(
-              card.location,
-              candidate.profile.preferredWorkModes,
-              candidate.profile.allowedHybridLocations,
-              candidate.profile.country,
-            );
-            if (!locationEval.passed) {
-              this.logger.info(
-                'Filter',
-                `📍 Descartada por ubicación/modalidad (${locationEval.rejectedBy}): ${card.title}`,
-              );
-              continue;
-            }
-
-            // 3. Abrir detalle en el panel derecho (resuelve el linkedinJobId real + descripción + Easy Apply)
+            // Título, ubicación y modalidad se evalúan semánticamente con la IA (sin bloqueos locales).
+            // 2. Abrir detalle en el panel derecho (resuelve el linkedinJobId real + descripción + Easy Apply)
             const detail = await this.scraper.openJobDetail(page, card);
             const resolvedJobId = detail.linkedinJobId;
             if (!resolvedJobId) {
@@ -269,13 +231,20 @@ export class OrchestratorService {
                 description,
                 searchId: search.id,
                 status: 'rejected_language',
-                matchedKeyword: titleEval.matchedKeyword,
+                matchedKeyword: null,
                 rejectReason: langEval.blockedBy ?? 'language_filtered',
               });
               this.logger.info(
                 'Filter',
                 `🌐 Descartada por idioma ("${langEval.blockedBy}"): ${card.title}`,
               );
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Idioma excluido ("${langEval.blockedBy ?? 'otro idioma'}")`,
+              });
               continue;
             }
 
@@ -290,7 +259,7 @@ export class OrchestratorService {
               description,
               searchId: search.id,
               status: 'new',
-              matchedKeyword: titleEval.matchedKeyword,
+              matchedKeyword: null,
             });
 
             // 5. Evaluación con IA (Nemotron) contra CV + Profile (con caché por policyHash)
@@ -336,6 +305,13 @@ export class OrchestratorService {
                   appError.code,
                 );
                 this.storage.logEvent('error', appError.message, appError.code, runId);
+                notApplied.push({
+                  jobKey: resolvedJobId,
+                  title: card.title,
+                  company: card.company,
+                  url: jobUrl,
+                  reason: `Error al evaluar con IA: ${appError.message}`,
+                });
                 continue;
               }
 
@@ -373,6 +349,17 @@ export class OrchestratorService {
             }
 
             if (!isFit) {
+              const reasonParts = [`IA ${score}/100`];
+              if (summary) {
+                reasonParts.push(summary);
+              }
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: reasonParts.join(' — '),
+              });
               continue;
             }
 
@@ -384,6 +371,13 @@ export class OrchestratorService {
                 'Apply',
                 `🔗 Oferta apta pero con postulación externa (guardada como external_fit): ${jobUrl}`,
               );
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Apta (${score}/100), pero con postulación externa`,
+              });
               await this.telegram.notifyJobMatch({
                 title: card.title,
                 company: card.company,
@@ -401,6 +395,13 @@ export class OrchestratorService {
                 'DryRun',
                 `📝 Apta para Solicitud Sencilla (${score}/100): ${jobUrl}`,
               );
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Apta (${score}/100), no enviada por modo dry-run`,
+              });
               await this.telegram.notifyJobMatch({
                 title: card.title,
                 company: card.company,
@@ -420,6 +421,13 @@ export class OrchestratorService {
                 'Apply',
                 `Límite por corrida alcanzado (${this.config.env.MAX_APPLICATIONS_PER_RUN}). Se detienen nuevas postulaciones.`,
               );
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Apta (${score}/100), límite por corrida alcanzado (${this.config.env.MAX_APPLICATIONS_PER_RUN})`,
+              });
               break;
             }
             if (totalToday >= this.config.env.MAX_APPLICATIONS_PER_DAY) {
@@ -427,6 +435,13 @@ export class OrchestratorService {
                 'Apply',
                 `Límite diario alcanzado (${this.config.env.MAX_APPLICATIONS_PER_DAY}). Se detienen nuevas postulaciones.`,
               );
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Apta (${score}/100), límite diario alcanzado (${this.config.env.MAX_APPLICATIONS_PER_DAY})`,
+              });
               break;
             }
 
@@ -434,6 +449,13 @@ export class OrchestratorService {
             if (softBlockBeforeApply) {
               this.logger.warn('Guard', `${softBlockBeforeApply} Se detienen nuevas postulaciones.`);
               this.storage.logEvent('warn', softBlockBeforeApply, 'LINKEDIN_CHALLENGE', runId);
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Bloqueo temporal de LinkedIn: ${softBlockBeforeApply}`,
+              });
               dailyLimitReachedOnLinkedIn = true;
               break;
             }
@@ -463,6 +485,14 @@ export class OrchestratorService {
                 stepsCompleted: applyResult.stepsCompleted,
               });
               await this.browser.humanDelay(3000, 6000);
+            } else {
+              notApplied.push({
+                jobKey: resolvedJobId,
+                title: card.title,
+                company: card.company,
+                url: jobUrl,
+                reason: `Postulación no enviada (${applyResult.status})${applyResult.errorMessage ? `: ${applyResult.errorMessage}` : ''}`,
+              });
             }
           }
 
@@ -482,16 +512,16 @@ export class OrchestratorService {
           'Run',
           `🛑 Búsqueda detenida por pedido en Telegram | tarjetas=${stats.cardsSeen} | nuevas=${stats.newJobs} | aptas IA=${stats.aiFitCount} | postuladas=${stats.appliedCount}`,
         );
-        await this.telegram.notifyRunFinished(runId, stats, 'detenida manualmente');
+        await this.telegram.notifyRunFinished(runId, stats, 'detenida manualmente', notApplied);
         return { runId, mode, ...stats };
       }
 
       this.storage.finishRun(runId, 'completed', stats);
       this.logger.success(
         'Run',
-        `🏁 Búsqueda finalizada | tarjetas=${stats.cardsSeen} | nuevas=${stats.newJobs} | aptas IA=${stats.aiFitCount} | postuladas=${stats.appliedCount}`,
+        `🏁 Búsqueda finalizada | tarjetas=${stats.cardsSeen} | nuevas=${stats.newJobs} | aptas IA=${stats.aiFitCount} | postuladas=${stats.appliedCount} | no postuladas=${notApplied.length}`,
       );
-      await this.telegram.notifyRunFinished(runId, stats, 'finalizada');
+      await this.telegram.notifyRunFinished(runId, stats, 'finalizada', notApplied);
 
       return { runId, mode, ...stats };
     } catch (error) {
@@ -501,7 +531,7 @@ export class OrchestratorService {
           'Run',
           `🛑 Búsqueda detenida inmediatamente por pedido en Telegram | tarjetas=${stats.cardsSeen} | nuevas=${stats.newJobs} | aptas IA=${stats.aiFitCount} | postuladas=${stats.appliedCount}`,
         );
-        await this.telegram.notifyRunFinished(runId, stats, 'detenida manualmente');
+        await this.telegram.notifyRunFinished(runId, stats, 'detenida manualmente', notApplied);
         return { runId, mode, ...stats };
       }
 
@@ -626,7 +656,7 @@ export class OrchestratorService {
     if (existing.status === 'applied' || existing.reviewed_by === 'human') {
       return true;
     }
-    if (existing.status === 'rejected_title' || existing.status === 'rejected_language') {
+    if (existing.status === 'rejected_language') {
       return true;
     }
     return (

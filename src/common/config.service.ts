@@ -249,8 +249,6 @@ export class ConfigService {
       Array.from(new Set(terms.map((term) => term.trim().toLowerCase()).filter(Boolean)));
 
     return {
-      positive: normalizeList(parsedKeywords.data.positive),
-      negative: normalizeList(parsedKeywords.data.negative),
       language: normalizeList(parsedKeywords.data.language),
     };
   }
@@ -264,8 +262,6 @@ export class ConfigService {
       Array.from(new Set(terms.map((term) => term.trim().toLowerCase()).filter(Boolean))).sort();
 
     const payload: KeywordsConfig = {
-      positive: normalizeList(keywords.positive),
-      negative: normalizeList(keywords.negative),
       language: normalizeList(keywords.language),
     };
     writeFileSync(keywordsPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf-8');
@@ -424,7 +420,7 @@ export class ConfigService {
       }
       mkdirSync(this.privateDir, { recursive: true });
       this.saveKeywords(parsedKeywords.data);
-      summary = `Keywords validadas (+${parsedKeywords.data.positive.length} positivas / -${parsedKeywords.data.negative.length} negativas).`;
+      summary = `Filtro de idioma validado (${parsedKeywords.data.language.length} frases).`;
     }
 
     return {

@@ -402,6 +402,30 @@ export class StorageRepository {
     return Number(res.changes ?? 0) > 0;
   }
 
+  /** Indica si ya se notificó al usuario el motivo por el cual no se postuló a esta oferta. */
+  hasNotifiedNotApplied(jobKey: string): boolean {
+    const row = this.sqlite.db
+      .prepare('SELECT 1 AS found FROM notified_not_applied WHERE job_key = ?')
+      .get(jobKey) as { found: number } | undefined;
+    return row !== undefined;
+  }
+
+  /** Registra las ofertas ya informadas en el resumen de no postuladas para no repetirlas. */
+  markNotifiedNotApplied(entries: ReadonlyArray<{ jobKey: string; reason: string }>): void {
+    if (entries.length === 0) return;
+    const now = new Date().toISOString();
+    const stmt = this.sqlite.db.prepare(
+      `INSERT INTO notified_not_applied (job_key, reason, notified_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(job_key) DO UPDATE SET
+         reason = excluded.reason,
+         notified_at = excluded.notified_at`,
+    );
+    for (const entry of entries) {
+      stmt.run(entry.jobKey, entry.reason, now);
+    }
+  }
+
   // --- Events ---
   logEvent(level: 'info' | 'warn' | 'error', message: string, code?: string, runId?: number): void {
     this.sqlite.db
