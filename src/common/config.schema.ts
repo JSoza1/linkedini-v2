@@ -81,6 +81,7 @@ export const CandidateProfileSchema = z.object({
   workAuthorization: z.string().min(1),
   willingToRelocate: z.boolean().default(false),
   preferredWorkModes: z.array(z.enum(['remote', 'hybrid', 'onsite'])).min(1),
+  excludedLocations: z.array(z.string().min(1)).default([]),
   workModeRules: z.string().optional(),
   decisionRules: z.object({
     mustMatch: z.array(z.string()).default([]),
