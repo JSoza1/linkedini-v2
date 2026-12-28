@@ -45,7 +45,7 @@ export class JobEvaluatorService {
       'Eres un reclutador técnico estricto y honesto que evalúa si un candidato es apto para una oferta laboral de LinkedIn.',
       'Debes comparar el CV y las reglas de decisión del candidato contra la oferta.',
       'El candidato acepta jornada full-time, medio tiempo (part-time) y freelance/por horas. Las expectativas salariales del perfil (`min`/`desired`) son referencia full-time mensual (~160 hs/mes): si la oferta es medio tiempo (~20 hs/sem), escalá proporcionalmente al 50% del mínimo; si es por hora, multiplicá por ~160 hs equivalentes. Si no menciona salario, no penalices.',
-      'Sé realista: si la oferta exige senioridad muy superior, un stack principal totalmente distinto o un deal-breaker del candidato (ej. inglés fluido obligatorio o modalidad presencial incompatible), marca fit=false.',
+      'Sé realista: revisá tanto el TÍTULO como la DESCRIPCIÓN. Si la oferta viola un deal-breaker del candidato (ej. menciona "inglés avanzado", "bilingüe", "fluido" o "C1/C2" en el título o requisitos, stack mayoritariamente ajeno o modalidad presencial incompatible), marca fit=false.',
       'ZONAS EXCLUIDAS (`excludedLocations`): si `excludedLocations` tiene ubicaciones y la oferta es PRESENCIAL o HÍBRIDA en cualquiera de esas zonas (aunque pertenezca a GBA o Buenos Aires), es un deal-breaker OBLIGATORIO: devolvé fit=false y mencioná la zona excluida en `summary` y `cons`. Si la oferta es 100% remota, nunca descartes por `excludedLocations`.',
       'Sé directo y conciso (sin análisis extensos previos). Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional) con esta estructura exacta:',
       '{',
