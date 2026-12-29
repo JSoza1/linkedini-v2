@@ -121,6 +121,25 @@ export class FormReasonerService {
         continue;
       }
 
+      // Checkbox opcional estándar de LinkedIn para seguir a la empresa ("Sigue a <Empresa> para enterarte..." / "Follow <Company> to stay up to date...")
+      if (
+        field.type === 'checkbox' &&
+        !field.required &&
+        /^(sigue a|seguir a|follow)\b.*\b(novedades|p[aá]gina|page|up to date|updates|company|empresa|vida|life)\b/i.test(
+          field.label.trim(),
+        )
+      ) {
+        resolvedFromCache.push({
+          fieldKey: field.fieldKey,
+          value: 'false',
+          confidence: 'high',
+          reasoning:
+            'Checkbox opcional estándar de LinkedIn para seguir a la empresa (resuelto localmente sin consultar IA).',
+          source: 'cache',
+        });
+        continue;
+      }
+
       // Si hubo error de validación en este campo, no usar caché: dejar que la IA corrija
       if (!field.validationError) {
         const normLabel = this.rules.normalizeFieldLabel(field.label);
