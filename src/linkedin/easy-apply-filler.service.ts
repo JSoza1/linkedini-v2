@@ -138,10 +138,12 @@ export class EasyApplyFillerService {
             const field = fieldByKey.get(answer.fieldKey);
             if (!field) continue;
 
-            this.logger.info(
+            this.logger.info('EasyApply', `  ❓ Pregunta: ${field.label}`);
+            this.logger.success(
               'EasyApply',
-              `  • ${field.label} => "${answer.value}" [${answer.confidence}/${answer.source}] (${answer.reasoning})`,
+              `  ✍️  Respuesta enviada: "${answer.value}" [${answer.confidence}/${answer.source}]`,
             );
+            this.logger.info('EasyApply', `  🧠 Motivo: ${answer.reasoning}`);
 
             this.storage.recordApplicationAnswer({
               applicationId: appId,
