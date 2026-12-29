@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { CandidateBundle } from '../common/config.service.js';
+import { AppError } from '../common/errors.js';
 import { RulesFilterService } from '../filter/rules-filter.service.js';
 import { StorageRepository } from '../storage/storage.repository.js';
 import { LlmClient } from './llm.client.js';
@@ -199,14 +200,37 @@ export class FormReasonerService {
       JSON.stringify(pendingForAi, null, 2),
     ].join('\n');
 
-    const aiPlan = await this.llm.completeJson(
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      FormStepPlanSchema,
-      { temperature: 0.1 },
-    );
+    let aiPlan: z.infer<typeof FormStepPlanSchema>;
+    try {
+      aiPlan = await this.llm.completeJson(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        FormStepPlanSchema,
+        { temperature: 0.1 },
+      );
+    } catch (error) {
+      if (this.isContentSafetyRejection(error)) {
+        return {
+          answers: [
+            ...resolvedFromCache,
+            ...pendingForAi.map((field) => ({
+              fieldKey: field.fieldKey,
+              value: '',
+              confidence: 'low' as const,
+              reasoning:
+                'El proveedor LLM rechazó la pregunta por filtro de seguridad (HTTP 422 content safety screening).',
+              source: 'ai' as const,
+            })),
+          ],
+          needsHuman: true,
+          humanReason:
+            'El proveedor LLM bloqueó la consulta por filtro de seguridad (HTTP 422 content safety). Indicame el valor por Telegram para completarlo y continuar.',
+        };
+      }
+      throw error;
+    }
 
     const fieldMap = new Map(pendingForAi.map((field) => [field.fieldKey, field]));
     let needsHuman = aiPlan.needsHuman;
@@ -284,14 +308,52 @@ export class FormReasonerService {
       userReply,
     ].join('\n');
 
-    const parsed = await this.llm.completeJson(
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      HumanReplyInterpretationSchema,
-      { temperature: 0.1, maxTokens: 2048 },
-    );
+    let parsed: z.infer<typeof HumanReplyInterpretationSchema>;
+    try {
+      parsed = await this.llm.completeJson(
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        HumanReplyInterpretationSchema,
+        { temperature: 0.1, maxTokens: 2048 },
+      );
+    } catch (error) {
+      if (this.isContentSafetyRejection(error) && pendingFields.length === 1) {
+        const onlyField = pendingFields[0]!;
+        let resolvedValue = userReply.trim();
+        if (onlyField.options?.length && !onlyField.options.includes(resolvedValue)) {
+          const normalizedReply = resolvedValue
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          const matchedOption = onlyField.options.find(
+            (opt) =>
+              opt
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '') === normalizedReply,
+          );
+          if (matchedOption) {
+            resolvedValue = matchedOption;
+          }
+        }
+        return {
+          action: 'fill',
+          answers: [
+            {
+              fieldKey: onlyField.fieldKey,
+              value: resolvedValue,
+              confidence: 'high',
+              reasoning: `Aplicado directamente desde tu respuesta en Telegram ("${userReply}") por bloqueo HTTP 422 del LLM.`,
+              source: 'human',
+            },
+          ],
+          learnedFacts: [],
+        };
+      }
+      throw error;
+    }
 
     const fieldMap = new Map(pendingFields.map((field) => [field.fieldKey, field]));
     const answers: FormAnswer[] = [];
@@ -330,5 +392,12 @@ export class FormReasonerService {
   saveLearnedAnswer(field: EasyApplyField, value: string): void {
     const normalizedLabel = this.rules.normalizeFieldLabel(field.label);
     this.storage.saveCachedAnswer(normalizedLabel, field.type, value, true);
+  }
+
+  private isContentSafetyRejection(error: unknown): boolean {
+    if (error instanceof AppError && error.code === 'LLM_API_ERROR') {
+      return /422|content safety|safety screening/i.test(error.message);
+    }
+    return false;
   }
 }

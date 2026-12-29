@@ -126,9 +126,12 @@ export class EasyApplyFillerService {
         forceRevisitOnRetry = false;
 
         if (fieldsToResolve.length > 0) {
+          const fieldLabelsPreview = fieldsToResolve
+            .map((field) => `"${field.label}" (${field.type}${field.required ? ', obligatorio' : ''})`)
+            .join(' | ');
           this.logger.info(
             'EasyApply',
-            `Paso ${step}: razonando ${fieldsToResolve.length} campo(s) con IA...`,
+            `Paso ${step}: razonando ${fieldsToResolve.length} campo(s) con IA: ${fieldLabelsPreview}`,
           );
 
           const plan = await this.reasoner.planStep(fieldsToResolve, job, candidate);
